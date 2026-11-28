@@ -1,0 +1,228 @@
+<!doctype html>
+<!--
+  seanhunter.dev — Links
+
+  "For you to sleep at night, the aesthetic, the quality, has to be carried
+   all the way through." — Steve Jobs, Playboy (February 1985)
+-->
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Links — Sean Hunter</title>
+  <meta name="description" content="Talks, books, essays, and tools Sean Hunter recommends.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%233352ff'/%3E%3Cstop offset='1' stop-color='%236b3fff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='12' cy='12' r='7' fill='url(%23g)'/%3E%3C/svg%3E">
+  <link rel="preload" href="../assets/fonts/martian-mono-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    try {
+      const s = localStorage.getItem('scheme');
+      if (s === 'light' || s === 'dark') document.documentElement.dataset.scheme = s;
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script type="module" src="../assets/site.js"></script>
+</head>
+<body>
+  <div class="scroll-filament" aria-hidden="true"></div>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="wordmark" href="../">
+        <span class="wordmark-dot" aria-hidden="true"></span>
+        <span>Sean Hunter</span>
+      </a>
+
+      <div class="header-actions">
+        <nav class="nav" aria-label="Primary">
+          <a href="../">Home</a>
+          <a href="../projects/">Projects</a>
+          <a href="./" aria-current="page">Links</a>
+        </nav>
+
+        <button class="theme-toggle" type="button" data-action="scheme" aria-label="Toggle appearance" title="Toggle appearance">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.5"/>
+            <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div class="wrap">
+
+      <section class="section" aria-labelledby="links-title">
+        <p class="eyebrow">
+          <span class="eyebrow-accent" aria-hidden="true"></span>
+          <span>Collected</span>
+        </p>
+
+        <h1 class="hero-heading" id="links-title">Links</h1>
+
+        <p class="intro-copy">
+          Talks, essays, books, and tools I come back to and send people often.
+        </p>
+      </section>
+
+      <section class="section filter-scope" aria-label="Curated links">
+        <div class="segmented" role="radiogroup" aria-label="Filter links">
+          <input type="radio" name="links" id="f-all" checked>
+          <label for="f-all">All</label>
+
+          <input type="radio" name="links" id="f-systems">
+          <label for="f-systems">Systems</label>
+
+          <input type="radio" name="links" id="f-design">
+          <label for="f-design">Design</label>
+
+          <input type="radio" name="links" id="f-essays">
+          <label for="f-essays">Essays</label>
+
+          <input type="radio" name="links" id="f-tools">
+          <label for="f-tools">Tools</label>
+        </div>
+
+        <!-- Allowed single data-cat value: systems | design | essays | tools -->
+        <ol class="glide-list">
+          <!-- @content:links-all:start -->
+          <li class="glide-item filter-item" data-cat="systems">
+            <a class="link-row" href="https://www.infoq.com/presentations/Simple-Made-Easy/" target="_blank" rel="noopener">
+              <span class="link-title">Simple Made Easy <span class="link-by">— Rich Hickey</span></span>
+              <span class="link-domain">infoq.com ↗</span>
+              <span class="link-note">The sharpest distinction between what is familiar and easy versus what is genuinely unentangled.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="design">
+            <a class="link-row" href="https://worrydream.com/#!/InventingOnPrinciple" target="_blank" rel="noopener">
+              <span class="link-title">Inventing on Principle <span class="link-by">— Bret Victor</span></span>
+              <span class="link-domain">worrydream.com ↗</span>
+              <span class="link-note">Still the highest bar for immediacy and direct feedback between creators and their tools.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="systems">
+            <a class="link-row" href="https://www.incompleteideas.net/IncIdeas/BitterLesson.html" target="_blank" rel="noopener">
+              <span class="link-title">The Bitter Lesson <span class="link-by">— Rich Sutton</span></span>
+              <span class="link-domain">incompleteideas.net ↗</span>
+              <span class="link-note">Essential perspective when designing AI platforms that have to outlast the current generation of models.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="essays">
+            <a class="link-row" href="https://craigmod.com/essays/fast_software/" target="_blank" rel="noopener">
+              <span class="link-title">Fast Software, the Best Software <span class="link-by">— Craig Mod</span></span>
+              <span class="link-domain">craigmod.com ↗</span>
+              <span class="link-note">Speed isn't a benchmark vanity metric—it changes how trustworthy software feels in the hand.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="design">
+            <a class="link-row" href="https://www.vitsoe.com/us/about/good-design" target="_blank" rel="noopener">
+              <span class="link-title">Ten Principles for Good Design <span class="link-by">— Dieter Rams</span></span>
+              <span class="link-domain">vitsoe.com ↗</span>
+              <span class="link-note">“Less, but better.” Still the cleanest filter for deciding what to remove.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="systems">
+            <a class="link-row" href="https://web.stanford.edu/~ouster/cgi-bin/book.php" target="_blank" rel="noopener">
+              <span class="link-title">A Philosophy of Software Design <span class="link-by">— John Ousterhout</span></span>
+              <span class="link-domain">stanford.edu ↗</span>
+              <span class="link-note">Deep modules, shallow interfaces, and treating complexity as the primary enemy of long-lived platforms.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="essays">
+            <a class="link-row" href="https://allaboutstevejobs.com/verbatim/interviews/playboy_1985" target="_blank" rel="noopener">
+              <span class="link-title">Steve Jobs — Playboy Interview <span class="link-by">(February 1985)</span></span>
+              <span class="link-domain">1985 ↗</span>
+              <span class="link-note">On finishing the back of the fence and carrying quality all the way through.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="design">
+            <a class="link-row" href="https://www.edwardtufte.com/book/the-visual-display-of-quantitative-information/" target="_blank" rel="noopener">
+              <span class="link-title">The Visual Display of Quantitative Information <span class="link-by">— Edward Tufte</span></span>
+              <span class="link-domain">edwardtufte.com ↗</span>
+              <span class="link-note">Respect the reader's intelligence, maximize signal, and cut everything ornamental.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="design">
+            <a class="link-row" href="https://en.wikipedia.org/wiki/The_Elements_of_Typographic_Style" target="_blank" rel="noopener">
+              <span class="link-title">The Elements of Typographic Style <span class="link-by">— Robert Bringhurst</span></span>
+              <span class="link-domain">book ↗</span>
+              <span class="link-note">Typography exists to honor content. One of the finest books written about craft in any medium.</span>
+            </a>
+          </li>
+
+          <li class="glide-item filter-item" data-cat="tools">
+            <a class="link-row" href="https://developer.mozilla.org/en-US/docs/Web" target="_blank" rel="noopener">
+              <span class="link-title">MDN Web Docs</span>
+              <span class="link-domain">developer.mozilla.org ↗</span>
+              <span class="link-note">The native web platform goes remarkably far once you work with its grain.</span>
+            </a>
+          </li>
+          <!-- @content:links-all:end -->
+        </ol>
+      </section>
+
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <hr class="footer-rule">
+      <div class="footer-row">
+        <span>© 2026 Sean Hunter</span>
+        <div class="footer-links">
+          <a href="https://github.com/sthunter" rel="me">GitHub</a>
+          <a href="https://www.linkedin.com/in/seanthunter/" rel="me">LinkedIn</a>
+          <button class="cmd-trigger" type="button" data-action="palette" aria-label="Open command menu">
+            <kbd>⌘K</kbd>
+          </button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="palette" class="palette" aria-label="Quick navigation">
+    <div class="palette-input-wrap">
+      <input class="palette-input" type="search" placeholder="Jump to…" autocomplete="off" spellcheck="false" aria-label="Filter commands">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="palette-list" role="listbox">
+      <a class="palette-item" href="../" role="option">
+        <span>Home</span>
+        <span class="palette-hint">/</span>
+      </a>
+      <a class="palette-item" href="../projects/" role="option">
+        <span>Projects</span>
+        <span class="palette-hint">/projects/</span>
+      </a>
+      <a class="palette-item" href="./" role="option">
+        <span>Links</span>
+        <span class="palette-hint">/links/</span>
+      </a>
+      <button class="palette-item" type="button" data-action="scheme" role="option">
+        <span>Switch appearance</span>
+        <span class="palette-hint" data-palette-scheme>System</span>
+      </button>
+      <a class="palette-item" href="https://github.com/sthunter" target="_blank" rel="noopener" role="option">
+        <span>GitHub</span>
+        <span class="palette-hint">↗</span>
+      </a>
+      <a class="palette-item" href="https://www.linkedin.com/in/seanthunter/" target="_blank" rel="noopener" role="option">
+        <span>LinkedIn</span>
+        <span class="palette-hint">↗</span>
+      </a>
+    </div>
+  </dialog>
+
+  <p id="announcer" class="sr-only" aria-live="polite"></p>
+</body>
+</html>
