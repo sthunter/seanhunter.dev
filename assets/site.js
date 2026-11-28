@@ -9,11 +9,6 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const announcer = document.getElementById('announcer');
 const announce = (msg) => { if (announcer) announcer.textContent = msg; };
 
-/* ---------- Normalize shell URLs so relative paths work at any mount ---------- */
-for (const a of document.querySelectorAll('.site-header a[href], #palette a[href]')) {
-  if (a.origin === location.origin) a.setAttribute('href', a.pathname + a.search + a.hash);
-}
-
 /* ---------- Gliding highlight pill on primary nav ---------- */
 function initNavPill() {
   const nav = document.querySelector('.nav');
@@ -44,6 +39,36 @@ function initNavPill() {
   nav.addEventListener('focusout', (e) => {
     if (!nav.contains(e.relatedTarget)) hide();
   });
+}
+
+/* ---------- Gliding thumb on segmented filter bars ---------- */
+function initSegmented() {
+  for (const bar of document.querySelectorAll('.segmented')) {
+    let thumb = bar.querySelector('.segmented-thumb');
+    if (!thumb) {
+      thumb = document.createElement('span');
+      thumb.className = 'segmented-thumb';
+      thumb.setAttribute('aria-hidden', 'true');
+      bar.prepend(thumb);
+    }
+    bar.classList.add('has-thumb');
+
+    const sync = () => {
+      const checked = bar.querySelector('input[type="radio"]:checked');
+      const label = checked && bar.querySelector(`label[for="${checked.id}"]`);
+      if (!label) return;
+      bar.style.setProperty('--seg-x', `${label.offsetLeft}px`);
+      bar.style.setProperty('--seg-y', `${label.offsetTop}px`);
+      bar.style.setProperty('--seg-w', `${label.offsetWidth}px`);
+      bar.style.setProperty('--seg-h', `${label.offsetHeight}px`);
+    };
+
+    sync();
+    requestAnimationFrame(() => bar.classList.add('is-ready'));
+    document.fonts?.ready.then(sync);
+    bar.addEventListener('change', sync);
+    new ResizeObserver(sync).observe(bar);
+  }
 }
 
 /* ---------- Gliding highlight rail on project & link lists ---------- */
@@ -95,93 +120,6 @@ function bindGlideLists() {
   }
 }
 
-/* ---------- In-pane View Transition router ---------- */
-let currentPath = location.pathname;
-let navToken = 0;
-
-const normPath = (href) => new URL(href, location.href).pathname;
-const sameRoute = (a, b) => normPath(a) === normPath(b);
-
-function syncNav(url) {
-  const here = normPath(url);
-  for (const a of document.querySelectorAll('.nav a')) {
-    if (normPath(a.href) === here) a.setAttribute('aria-current', 'page');
-    else a.removeAttribute('aria-current');
-  }
-}
-
-async function navigate(url, push = true) {
-  const token = ++navToken;
-  let doc;
-  try {
-    const res = await fetch(url);
-    if (!res.ok || !res.headers.get('content-type')?.includes('text/html')) throw new Error(res.status);
-    doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-    if (!doc.querySelector('main')) throw new Error('missing <main>');
-  } catch {
-    location.href = url;
-    return;
-  }
-  if (token !== navToken) return;
-
-  const target = new URL(url, location.href);
-  const nextMain = doc.querySelector('main');
-
-  for (const a of nextMain.querySelectorAll('a[href]')) {
-    const raw = a.getAttribute('href');
-    if (raw && !raw.startsWith('#') && !/^[a-z]+:/i.test(raw)) {
-      const resolved = new URL(raw, target);
-      if (resolved.origin === location.origin) {
-        a.setAttribute('href', resolved.pathname + resolved.search + resolved.hash);
-      }
-    }
-  }
-
-  const commit = () => {
-    document.querySelector('main').replaceWith(nextMain);
-    document.title = doc.title;
-    syncNav(target);
-    if (push) history.pushState(null, '', target);
-    currentPath = target.pathname;
-    scrollTo(0, 0);
-    document.querySelector('main')?.focus({ preventScroll: true });
-    if (target.hash) {
-      document.getElementById(decodeURIComponent(target.hash.slice(1)))?.scrollIntoView();
-    }
-    announce(doc.title);
-    bindGlideLists();
-  };
-
-  if (document.startViewTransition && !reducedMotion.matches) {
-    document.startViewTransition(commit);
-  } else {
-    commit();
-  }
-}
-
-document.addEventListener('click', (e) => {
-  if (e.defaultPrevented) return;
-  const a = e.target.closest('a[href]');
-  if (!a || a.origin !== location.origin || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-  if (a.hash && sameRoute(a.href, location.href)) return;
-  const ext = a.pathname.match(/\.([a-z0-9]+)$/i)?.[1];
-  if (ext && ext.toLowerCase() !== 'html') return;
-
-  e.preventDefault();
-  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
-  if (sameRoute(a.href, location.href)) {
-    document.querySelector('main')?.focus({ preventScroll: true });
-    return;
-  }
-  navigate(a.href);
-});
-
-addEventListener('popstate', () => {
-  if (location.pathname === currentPath) return;
-  navigate(location.href, false);
-});
-
 /* ---------- Theme switcher with circular View Transition reveal ---------- */
 const SCHEMES = ['auto', 'light', 'dark'];
 const LABELS = { auto: 'System', light: 'Light', dark: 'Dark' };
@@ -210,8 +148,13 @@ function cycleScheme(originEvent) {
   }
 
   const apply = () => {
-    if (next === 'auto') delete root.dataset.scheme;
-    else root.dataset.scheme = next;
+    if (next === 'auto') {
+      delete root.dataset.scheme;
+      root.style.removeProperty('color-scheme');
+    } else {
+      root.dataset.scheme = next;
+      root.style.colorScheme = next;
+    }
     try { localStorage.setItem('scheme', next); } catch {}
     syncSchemeUI();
     announce(`Appearance set to ${LABELS[next]}`);
@@ -320,6 +263,7 @@ document.addEventListener('keydown', (e) => {
 
 /* ---------- Boot ---------- */
 initNavPill();
+initSegmented();
 bindGlideLists();
 syncSchemeUI();
 

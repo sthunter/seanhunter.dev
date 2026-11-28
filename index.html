@@ -17,7 +17,10 @@
   <script>
     try {
       const s = localStorage.getItem('scheme');
-      if (s === 'light' || s === 'dark') document.documentElement.dataset.scheme = s;
+      if (s === 'light' || s === 'dark') {
+        document.documentElement.dataset.scheme = s;
+        document.documentElement.style.colorScheme = s;
+      }
     } catch {}
   </script>
   <link rel="stylesheet" href="assets/site.css">
@@ -36,7 +39,7 @@
 
       <div class="header-actions">
         <nav class="nav" aria-label="Primary">
-          <a href="./" aria-current="page">Home</a>
+          <a href="./" aria-current="page">Home<span class="nav-indicator" aria-hidden="true"></span></a>
           <a href="projects/">Projects</a>
           <a href="links/">Links</a>
         </nav>

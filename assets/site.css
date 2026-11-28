@@ -130,6 +130,10 @@
    Base
    -------------------------------------------------------------------------- */
 @layer base {
+  html {
+    background-color: var(--bg);
+  }
+
   body {
     min-height: 100dvh;
     background-color: var(--bg);
@@ -328,16 +332,16 @@
     position: absolute;
     inset: 0 auto 0 0;
     border-radius: 999px;
-    background: var(--surface);
+    background: var(--surface-hover);
     border: 1px solid var(--rule);
     pointer-events: none;
     opacity: var(--pill-o, 0);
     width: var(--pill-w, 0px);
     transform: translateX(var(--pill-x, 0px));
     transition:
-      transform 0.32s var(--ease),
-      width 0.32s var(--ease),
-      opacity 0.2s ease;
+      transform 0.3s var(--ease),
+      width 0.3s var(--ease),
+      opacity 0.18s ease;
     z-index: 0;
   }
 
@@ -359,16 +363,17 @@
     color: var(--ink);
   }
 
-  .nav a[aria-current]::after {
-    content: "";
+  /* Morphs smoothly across pages via CSS cross-document View Transitions */
+  .nav-indicator {
+    view-transition-name: nav-indicator;
     position: absolute;
-    left: 50%;
-    bottom: 0.12rem;
-    width: 0.9rem;
-    height: 1.5px;
-    transform: translateX(-50%);
-    border-radius: 1px;
+    left: 0.68rem;
+    right: 0.68rem;
+    bottom: 0.08rem;
+    height: 2px;
+    border-radius: 2px;
     background: var(--accent-grad);
+    pointer-events: none;
   }
 
   /* Minimal eclipse theme button */
@@ -861,9 +866,10 @@
   }
 
   /* ------------------------------------------------------------------------
-     Segmented Pure-CSS :has() Filter — zero JavaScript required
+     Segmented Pure-CSS :has() Filter — gliding active thumb + zero-JS fallback
      ------------------------------------------------------------------------ */
   .segmented {
+    position: relative;
     display: inline-flex;
     flex-wrap: wrap;
     gap: 0.25rem;
@@ -874,6 +880,29 @@
     border-radius: 999px;
   }
 
+  .segmented-thumb {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 0;
+    border-radius: 999px;
+    background: light-dark(oklch(99.8% 0.002 255), oklch(22.5% 0.018 265));
+    box-shadow:
+      0 1px 3px light-dark(oklch(15% 0.02 262 / 0.10), oklch(0% 0 0 / 0.42)),
+      inset 0 1px 0 light-dark(oklch(100% 0 0 / 0.8), oklch(100% 0 0 / 0.08)),
+      inset 0 0 0 1px var(--rule-strong);
+    pointer-events: none;
+    width: var(--seg-w, 0px);
+    height: var(--seg-h, 0px);
+    transform: translate3d(var(--seg-x, 0px), var(--seg-y, 0px), 0);
+  }
+
+  .segmented.is-ready .segmented-thumb {
+    transition:
+      transform 0.34s var(--ease),
+      width 0.34s var(--ease),
+      height 0.34s var(--ease);
+  }
+
   .segmented input[type="radio"] {
     position: absolute;
     opacity: 0;
@@ -881,6 +910,8 @@
   }
 
   .segmented label {
+    position: relative;
+    z-index: 1;
     padding: 0.34rem 0.82rem;
     font-size: 0.78rem;
     font-weight: 450;
@@ -889,7 +920,7 @@
     border-radius: 999px;
     cursor: pointer;
     user-select: none;
-    transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+    transition: color 0.18s ease;
   }
 
   .segmented label:hover {
@@ -902,8 +933,11 @@
   }
 
   .segmented input:checked + label {
-    background: var(--elevated);
     color: var(--ink);
+  }
+
+  .segmented:not(.has-thumb) input:checked + label {
+    background: var(--elevated);
     box-shadow: 0 1px 2px oklch(0% 0 0 / 0.08), inset 0 0 0 1px var(--rule-strong);
   }
 
@@ -1042,17 +1076,67 @@
    -------------------------------------------------------------------------- */
 @layer motion {
   @media (prefers-reduced-motion: no-preference) {
+    /* Explicit transition canvas colors so dark mode never resolves as light white */
+    ::view-transition {
+      background-color: var(--bg);
+    }
+
+    :root[data-scheme="dark"]::view-transition {
+      color-scheme: dark;
+      background-color: oklch(12.2% 0.011 264);
+    }
+
+    :root[data-scheme="light"]::view-transition {
+      color-scheme: light;
+      background-color: oklch(98.9% 0.003 255);
+    }
+
+    /* Keep root, header, and footer completely solid (no plus-lighter cross-fade flash) */
+    ::view-transition-group(root),
     ::view-transition-group(header),
     ::view-transition-group(footer) {
       animation: none;
     }
 
+    ::view-transition-old(root),
+    ::view-transition-new(root),
+    ::view-transition-new(header),
+    ::view-transition-new(footer) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+
+    ::view-transition-old(header),
+    ::view-transition-old(footer) {
+      display: none;
+    }
+
+    /* Active nav rail glides smoothly from the previous link to the new link */
+    ::view-transition-group(nav-indicator) {
+      animation-duration: 0.36s;
+      animation-timing-function: var(--ease);
+      z-index: 10;
+    }
+
+    ::view-transition-old(nav-indicator) {
+      display: none;
+    }
+
+    ::view-transition-new(nav-indicator) {
+      width: 100%;
+      height: 100%;
+      animation: none;
+      mix-blend-mode: normal;
+    }
+
     ::view-transition-old(main) {
-      animation: 0.16s ease-out both route-out;
+      animation: 0.14s ease-out both route-out;
+      mix-blend-mode: normal;
     }
 
     ::view-transition-new(main) {
-      animation: 0.3s var(--ease) both route-in;
+      animation: 0.28s 0.05s var(--ease) both route-in;
+      mix-blend-mode: normal;
     }
 
     @keyframes route-out {
@@ -1066,19 +1150,21 @@
 
     /* Circular light/dark reveal sweeping smoothly across the whole viewport */
     :root[data-transition="theme"] .site-header,
+    :root[data-transition="theme"] .nav-indicator,
     :root[data-transition="theme"] main,
     :root[data-transition="theme"] .site-footer {
       view-transition-name: none;
     }
 
-    :root[data-transition="theme"]::view-transition-old(root),
-    :root[data-transition="theme"]::view-transition-new(root) {
+    :root[data-transition="theme"]::view-transition-old(root) {
+      display: block;
       animation: none;
       mix-blend-mode: normal;
     }
 
     :root[data-transition="theme"]::view-transition-new(root) {
       animation: 0.48s var(--ease) both theme-circle;
+      mix-blend-mode: normal;
     }
 
     @keyframes theme-circle {

@@ -17,7 +17,10 @@
   <script>
     try {
       const s = localStorage.getItem('scheme');
-      if (s === 'light' || s === 'dark') document.documentElement.dataset.scheme = s;
+      if (s === 'light' || s === 'dark') {
+        document.documentElement.dataset.scheme = s;
+        document.documentElement.style.colorScheme = s;
+      }
     } catch {}
   </script>
   <link rel="stylesheet" href="../assets/site.css">
@@ -38,7 +41,7 @@
         <nav class="nav" aria-label="Primary">
           <a href="../">Home</a>
           <a href="../projects/">Projects</a>
-          <a href="./" aria-current="page">Links</a>
+          <a href="./" aria-current="page">Links<span class="nav-indicator" aria-hidden="true"></span></a>
         </nav>
 
         <button class="theme-toggle" type="button" data-action="scheme" aria-label="Toggle appearance" title="Toggle appearance">
@@ -129,10 +132,10 @@
           </li>
 
           <li class="glide-item filter-item" data-cat="systems">
-            <a class="link-row" href="https://web.stanford.edu/~ouster/cgi-bin/book.php" target="_blank" rel="noopener">
-              <span class="link-title">A Philosophy of Software Design <span class="link-by">— John Ousterhout</span></span>
+            <a class="link-row" href="https://web.stanford.edu/~ouster/cgi-bin/sayings.php" target="_blank" rel="noopener">
+              <span class="link-title">Favorite Sayings <span class="link-by">— John Ousterhout</span></span>
               <span class="link-domain">stanford.edu ↗</span>
-              <span class="link-note">Deep modules, shallow interfaces, and treating complexity as the primary enemy of long-lived platforms.</span>
+              <span class="link-note">A short, sharp collection of engineering aphorisms—starting with “a little bit of slope makes up for a lot of y-intercept.”</span>
             </a>
           </li>
 
