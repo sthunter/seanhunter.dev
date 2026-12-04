@@ -1,0 +1,1041 @@
+/* ==========================================================================
+   seanhunter.dev — Cloudflare Worker + Multi-Site SQLite Durable Objects
+   Zero runtime dependencies. Per-site SQLite DOs + combined daily digest.
+   ========================================================================== */
+
+import { DurableObject } from "cloudflare:workers";
+
+const ALLOWED_TYPES = new Set(["view", "leave", "click", "note", "filter", "craft", "action"]);
+const COORDINATOR_DO_NAME = "__digest__";
+const MAX_BEACON_BYTES = 4096;
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_EVENTS = 60;
+const DAY_MS = 86_400_000;
+
+function utcDayString(date = new Date()) {
+  return date.toISOString().slice(0, 10);
+}
+
+function clampInt(val, min, max) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function cleanStr(val, maxLen) {
+  if (typeof val !== "string") return "";
+  return val.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, maxLen);
+}
+
+function normalizeHost(hostname) {
+  return cleanStr(hostname, 120).toLowerCase().replace(/^www\./, "");
+}
+
+function normalizePath(raw) {
+  const p = cleanStr(raw, 200);
+  if (!p.startsWith("/")) return "/";
+  return p.replace(/\/index\.html$/, "/") || "/";
+}
+
+function configuredSites(env) {
+  const raw = env?.SITES || "seanhunter.dev";
+  const seen = new Set();
+  for (const part of String(raw).split(",")) {
+    const h = normalizeHost(part);
+    if (h && h !== COORDINATOR_DO_NAME) seen.add(h);
+  }
+  return seen.size ? [...seen] : ["seanhunter.dev"];
+}
+
+function resolveSiteFromRequest(request, url, sites) {
+  const allowed = new Set(sites);
+  const origin = request.headers.get("origin");
+
+  if (origin) {
+    try {
+      const originUrl = new URL(origin);
+      const host = normalizeHost(originUrl.hostname);
+      if (allowed.has(host)) return { site: host, origin };
+      if (originUrl.hostname === "localhost" || originUrl.hostname === "127.0.0.1") {
+        const override = normalizeHost(url.searchParams.get("site") || "");
+        return { site: allowed.has(override) ? override : sites[0], origin };
+      }
+      if (origin === url.origin) {
+        const override = normalizeHost(url.searchParams.get("site") || "");
+        return { site: allowed.has(override) ? override : sites[0], origin };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  // No Origin header (same-origin request without Origin or direct local test)
+  const reqHost = normalizeHost(url.hostname);
+  if (allowed.has(reqHost)) return { site: reqHost, origin: null };
+  if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+    const override = normalizeHost(url.searchParams.get("site") || "");
+    return { site: allowed.has(override) ? override : sites[0], origin: null };
+  }
+  return { site: sites[0], origin: null };
+}
+
+function corsHeaders(origin) {
+  if (!origin) return { "cache-control": "no-store" };
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+    "access-control-max-age": "86400",
+    vary: "Origin",
+    "cache-control": "no-store",
+  };
+}
+
+function median(sorted) {
+  if (!sorted.length) return 0;
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+function nextAlarmTimestamp(hourUtcRaw) {
+  const hour = clampInt(hourUtcRaw ?? 14, 0, 23);
+  const now = new Date();
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, 0, 0, 0));
+  if (next.getTime() <= now.getTime() + 60_000) {
+    next.setUTCDate(next.getUTCDate() + 1);
+  }
+  return next.getTime();
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function randomHex(bytes = 16) {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(input) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function verifyBearerToken(request, expected) {
+  if (!expected) return false;
+  const auth = request.headers.get("authorization") || "";
+  if (!auth.startsWith("Bearer ")) return false;
+  const provided = auth.slice(7);
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+  ]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+function formatDuration(seconds) {
+  if (!seconds) return "0s";
+  if (seconds < 60) return `${seconds}s`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s ? `${m}m ${s}s` : `${m}m`;
+}
+
+function reportActivityTotal(report) {
+  return (
+    report.views +
+    report.clicks +
+    report.notes +
+    report.filters +
+    report.craft +
+    report.actions
+  );
+}
+
+function formatSiteTextBlock(report) {
+  const lines = [
+    `${report.site}`,
+    "-".repeat(report.site.length),
+    `Views: ${report.views}  |  Approx. uniques: ${report.uniques}  |  Outbound clicks: ${report.clicks}`,
+  ];
+
+  const extras = [];
+  if (report.notes) extras.push(`Notes opened: ${report.notes}`);
+  if (report.filters) extras.push(`Filters: ${report.filters}`);
+  if (report.actions) extras.push(`Actions: ${report.actions}`);
+  if (report.craft) extras.push(`Craft hits: ${report.craft}`);
+  if (extras.length) lines.push(extras.join("  |  "));
+
+  lines.push(`Median engaged time: ${formatDuration(report.median_dur)}  |  Median scroll: ${report.median_sc}%`);
+  lines.push("");
+
+  const section = (title, items, fmt) => {
+    if (!items.length) return;
+    lines.push(title);
+    for (const item of items) lines.push(`  ${fmt(item)}`);
+    lines.push("");
+  };
+
+  section(
+    "Pages",
+    report.pages,
+    (p) => `${p.path} — ${p.views} views (${p.uniques} uniq) · ${formatDuration(p.median_dur)} · ${p.median_sc}% scroll`
+  );
+  section(
+    "Outbound Clicks",
+    report.top_clicks,
+    (c) => `${c.count}× ${c.label || c.target} (${c.target}) from ${c.path}`
+  );
+  section(
+    "Actions",
+    report.top_actions,
+    (a) => `${a.count}× ${a.label || a.target}${a.label && a.target ? ` (${a.target})` : ""} on ${a.path}`
+  );
+  section("Technical Notes Opened", report.top_notes, (n) => `${n.count}× ${n.target}`);
+  section("Filters Used", report.top_filters, (f) => `${f.count}× ${f.target} (${f.path})`);
+  section(
+    "Referrers",
+    report.top_referrers,
+    (r) => `${r.count}× ${r.ref || "(direct)"}${r.utm ? ` [utm: ${r.utm}]` : ""}`
+  );
+  section("Countries", report.top_countries, (c) => `${c.count}× ${c.country}`);
+  section(
+    "Craft & DevTools",
+    report.top_craft,
+    (c) => `${c.count}× ${c.target}${c.label ? ` (${c.label})` : ""}`
+  );
+
+  if (report.viewports.length || report.schemes.length) {
+    const vp = report.viewports.map((v) => `${v.vp}:${v.count}`).join("  ");
+    const cs = report.schemes.map((s) => `${s.cs}:${s.count}`).join("  ");
+    lines.push(`Context — viewport: ${vp || "—"}  |  OS theme: ${cs || "—"}`);
+  }
+
+  return lines.join("\n").trimEnd();
+}
+
+function formatSiteHtmlBlock(report) {
+  const listHtml = (title, items, fmt) => {
+    if (!items.length) return "";
+    const rows = items.map((item) => `<li style="margin:4px 0;">${fmt(item)}</li>`).join("");
+    return `<h3 style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#5b6478;margin:16px 0 6px;">${escapeHtml(title)}</h3><ul style="margin:0;padding-left:18px;line-height:1.55;">${rows}</ul>`;
+  };
+
+  return `
+    <div style="margin-top:20px;padding-top:18px;border-top:1px solid #e4e7ee;">
+      <h2 style="margin:0 0 12px;font-size:16px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(report.site)}</h2>
+      <table style="width:100%;border-collapse:collapse;margin-bottom:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;">
+        <tr>
+          <td style="padding:8px 10px;border:1px solid #eceff4;"><strong>${report.views}</strong><br><span style="color:#5b6478;font-size:11px;">views</span></td>
+          <td style="padding:8px 10px;border:1px solid #eceff4;"><strong>${report.uniques}</strong><br><span style="color:#5b6478;font-size:11px;">uniques</span></td>
+          <td style="padding:8px 10px;border:1px solid #eceff4;"><strong>${report.clicks}</strong><br><span style="color:#5b6478;font-size:11px;">clicks</span></td>
+          <td style="padding:8px 10px;border:1px solid #eceff4;"><strong>${formatDuration(report.median_dur)}</strong><br><span style="color:#5b6478;font-size:11px;">med. time</span></td>
+          <td style="padding:8px 10px;border:1px solid #eceff4;"><strong>${report.median_sc}%</strong><br><span style="color:#5b6478;font-size:11px;">med. scroll</span></td>
+        </tr>
+      </table>
+      ${listHtml("Pages", report.pages, (p) => `<code>${escapeHtml(p.path)}</code> — <strong>${p.views}</strong> views (${p.uniques} uniq) · ${escapeHtml(formatDuration(p.median_dur))} · ${p.median_sc}% scroll`)}
+      ${listHtml("Outbound Clicks", report.top_clicks, (c) => `<strong>${c.count}×</strong> ${escapeHtml(c.label || c.target)} <span style="color:#5b6478;">(${escapeHtml(c.target)} from ${escapeHtml(c.path)})</span>`)}
+      ${listHtml("Actions", report.top_actions, (a) => `<strong>${a.count}×</strong> ${escapeHtml(a.label || a.target)}${a.label && a.target ? ` <span style="color:#5b6478;">(${escapeHtml(a.target)})</span>` : ""} <span style="color:#5b6478;">on ${escapeHtml(a.path)}</span>`)}
+      ${listHtml("Technical Notes Opened", report.top_notes, (n) => `<strong>${n.count}×</strong> ${escapeHtml(n.target)}`)}
+      ${listHtml("Filters Used", report.top_filters, (f) => `<strong>${f.count}×</strong> ${escapeHtml(f.target)} <span style="color:#5b6478;">(${escapeHtml(f.path)})</span>`)}
+      ${listHtml("Referrers", report.top_referrers, (r) => `<strong>${r.count}×</strong> ${escapeHtml(r.ref || "(direct)")}${r.utm ? ` <span style="color:#5b6478;">[utm: ${escapeHtml(r.utm)}]</span>` : ""}`)}
+      ${listHtml("Countries", report.top_countries, (c) => `<strong>${c.count}×</strong> ${escapeHtml(c.country)}`)}
+      ${listHtml("Craft &amp; DevTools", report.top_craft, (c) => `<strong>${c.count}×</strong> ${escapeHtml(c.target)}${c.label ? ` <span style="color:#5b6478;">(${escapeHtml(c.label)})</span>` : ""}`)}
+    </div>`;
+}
+
+function formatCombinedDigest(day, reports) {
+  const active = reports.filter((r) => reportActivityTotal(r) > 0);
+  const shown = active.length ? active : reports;
+  const totalViews = reports.reduce((sum, r) => sum + r.views, 0);
+  const totalClicks = reports.reduce((sum, r) => sum + r.clicks, 0);
+  const titleLabel = shown.length === 1 ? shown[0].site : `${shown.length} sites`;
+  const subject = `Daily Digest · ${day} (${titleLabel}) — ${totalViews} views, ${totalClicks} clicks`;
+
+  const headerLines = [
+    `Daily Digest (${day} UTC)`,
+    "=".repeat(48),
+  ];
+  if (reports.length > 1) {
+    for (const r of reports) {
+      headerLines.push(
+        `  ${r.site.padEnd(20)} ${String(r.views).padStart(4)} views · ${String(r.uniques).padStart(4)} uniq · ${String(r.clicks).padStart(3)} clicks`
+      );
+    }
+    headerLines.push("");
+  }
+
+  const bodyBlocks = shown.map(formatSiteTextBlock).join("\n\n");
+  const text = `${headerLines.join("\n")}\n${bodyBlocks}\n`;
+
+  const overviewRows =
+    reports.length > 1
+      ? `<table style="width:100%;border-collapse:collapse;margin-bottom:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;">
+          <thead>
+            <tr style="text-align:left;color:#5b6478;">
+              <th style="padding:6px 8px;border-bottom:1px solid #e4e7ee;">Site</th>
+              <th style="padding:6px 8px;border-bottom:1px solid #e4e7ee;">Views</th>
+              <th style="padding:6px 8px;border-bottom:1px solid #e4e7ee;">Uniques</th>
+              <th style="padding:6px 8px;border-bottom:1px solid #e4e7ee;">Clicks</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${reports
+              .map(
+                (r) => `<tr>
+                  <td style="padding:6px 8px;border-bottom:1px solid #f0f2f6;"><strong>${escapeHtml(r.site)}</strong></td>
+                  <td style="padding:6px 8px;border-bottom:1px solid #f0f2f6;">${r.views}</td>
+                  <td style="padding:6px 8px;border-bottom:1px solid #f0f2f6;">${r.uniques}</td>
+                  <td style="padding:6px 8px;border-bottom:1px solid #f0f2f6;">${r.clicks}</td>
+                </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>`
+      : "";
+
+  const html = `<!doctype html>
+<html lang="en">
+<body style="margin:0;padding:24px;background:#f7f8fa;color:#11151f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;">
+  <div style="max-width:620px;margin:0 auto;background:#ffffff;border:1px solid #e4e7ee;border-radius:10px;padding:24px;">
+    <p style="margin:0 0 4px;font-size:12px;color:#5b6478;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(day)} UTC · ${totalViews} views · ${totalClicks} clicks</p>
+    <h1 style="margin:0 0 16px;font-size:20px;font-weight:600;">Daily Digest</h1>
+    ${overviewRows}
+    ${shown.map(formatSiteHtmlBlock).join("")}
+  </div>
+</body>
+</html>`;
+
+  return { subject, text, html };
+}
+
+/* ==========================================================================
+   SiteAnalytics Durable Object (SQLite-backed)
+   - One instance per site hostname (e.g. "seanhunter.dev", "shogen.sh")
+   - One coordinator instance ("__digest__") that owns the daily alarm and
+     fans out RPC rollups across all configured site DOs into one email.
+   ========================================================================== */
+
+export class SiteAnalytics extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.rateMap = new Map();
+    this.coordinatorArmedDay = null;
+
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ts INTEGER NOT NULL,
+          day TEXT NOT NULL,
+          type TEXT NOT NULL,
+          path TEXT NOT NULL,
+          target TEXT NOT NULL DEFAULT '',
+          label TEXT NOT NULL DEFAULT '',
+          ref TEXT NOT NULL DEFAULT '',
+          utm TEXT NOT NULL DEFAULT '',
+          vp TEXT NOT NULL DEFAULT '',
+          cs TEXT NOT NULL DEFAULT '',
+          country TEXT NOT NULL DEFAULT '',
+          dur INTEGER NOT NULL DEFAULT 0,
+          sc INTEGER NOT NULL DEFAULT 0,
+          vid TEXT NOT NULL DEFAULT '',
+          pv TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_events_day_type ON events(day, type);
+        CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+
+        CREATE TABLE IF NOT EXISTS daily_summary (
+          day TEXT PRIMARY KEY,
+          views INTEGER NOT NULL,
+          uniques INTEGER NOT NULL,
+          clicks INTEGER NOT NULL,
+          notes INTEGER NOT NULL,
+          filters INTEGER NOT NULL,
+          craft INTEGER NOT NULL,
+          actions INTEGER NOT NULL DEFAULT 0,
+          median_dur INTEGER NOT NULL,
+          median_sc INTEGER NOT NULL,
+          digest_sent INTEGER NOT NULL DEFAULT 0,
+          summary_json TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `);
+
+      // Additive migrations for existing v1 DO instances
+      const eventCols = this.ctx.storage.sql.exec("PRAGMA table_info(events)").toArray();
+      if (!eventCols.some((c) => c.name === "pv")) {
+        this.ctx.storage.sql.exec("ALTER TABLE events ADD COLUMN pv TEXT NOT NULL DEFAULT ''");
+      }
+      this.ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_events_pv ON events(pv) WHERE pv != ''");
+
+      const summaryCols = this.ctx.storage.sql.exec("PRAGMA table_info(daily_summary)").toArray();
+      if (!summaryCols.some((c) => c.name === "actions")) {
+        this.ctx.storage.sql.exec("ALTER TABLE daily_summary ADD COLUMN actions INTEGER NOT NULL DEFAULT 0");
+      }
+    });
+  }
+
+  getMeta(key) {
+    const rows = this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = ?", key).toArray();
+    return rows.length ? rows[0].value : null;
+  }
+
+  setMeta(key, value) {
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, String(value));
+  }
+
+  getDailySalt(day) {
+    const rows = this.ctx.storage.sql
+      .exec("SELECT key, value FROM meta WHERE key IN ('salt_day', 'salt_val')")
+      .toArray();
+    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    if (map.salt_day === day && map.salt_val) {
+      return map.salt_val;
+    }
+    const fresh = randomHex(16);
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO meta (key, value) VALUES ('salt_day', ?), ('salt_val', ?)",
+      day,
+      fresh
+    );
+    return fresh;
+  }
+
+  allowBurst(vid, now) {
+    if (!vid) return true;
+    const entry = this.rateMap.get(vid);
+    if (!entry || now - entry.start > RATE_WINDOW_MS) {
+      if (this.rateMap.size > 1000) {
+        for (const [k, v] of this.rateMap) {
+          if (now - v.start > RATE_WINDOW_MS) this.rateMap.delete(k);
+        }
+      }
+      this.rateMap.set(vid, { start: now, count: 1 });
+      return true;
+    }
+    entry.count += 1;
+    return entry.count <= RATE_MAX_EVENTS;
+  }
+
+  async armCoordinator() {
+    this.setMeta("role", "coordinator");
+    const existing = await this.ctx.storage.getAlarm();
+    if (existing === null) {
+      const at = nextAlarmTimestamp(this.env.DIGEST_HOUR_UTC);
+      await this.ctx.storage.setAlarm(at);
+      console.log(JSON.stringify({ message: "coordinator alarm scheduled", alarm_at: new Date(at).toISOString() }));
+      return at;
+    }
+    return existing;
+  }
+
+  async getAlarmInfo() {
+    const alarmAt = await this.ctx.storage.getAlarm();
+    return alarmAt ? new Date(alarmAt).toISOString() : null;
+  }
+
+  async recordEvent(input) {
+    const type = cleanStr(input?.t, 16);
+    if (!ALLOWED_TYPES.has(type)) {
+      return { ok: false, reason: "invalid_type" };
+    }
+
+    const site = normalizeHost(input?.site || "seanhunter.dev");
+    if (this.getMeta("site") !== site) {
+      this.setMeta("site", site);
+    }
+
+    const now = Date.now();
+    const day = utcDayString(new Date(now));
+    const salt = this.getDailySalt(day);
+    const vid = input?.ip || input?.ua
+      ? (await sha256Hex(`${salt}|${input.ip || ""}|${input.ua || ""}`)).slice(0, 16)
+      : "";
+
+    if (!this.allowBurst(vid, now)) {
+      return { ok: false, reason: "rate_limited" };
+    }
+
+    const path = normalizePath(input?.p);
+    const target = cleanStr(input?.tg, 200);
+    const label = cleanStr(input?.lb, 120);
+    const ref = cleanStr(input?.ref, 120);
+    const utm = cleanStr(input?.utm, 120);
+    const vp = ["sm", "md", "lg"].includes(input?.vp) ? input.vp : "";
+    const cs = ["light", "dark"].includes(input?.cs) ? input.cs : "";
+    const country = cleanStr(input?.country, 8).toUpperCase();
+    const dur = type === "leave" ? clampInt(input?.dur, 0, 3600) : 0;
+    const sc = type === "leave" ? clampInt(input?.sc, 0, 100) : 0;
+    const pv = cleanStr(input?.pv, 32).replace(/[^a-zA-Z0-9_-]/g, "");
+
+    let updated = false;
+    if (type === "leave" && pv) {
+      const existing = this.ctx.storage.sql
+        .exec("SELECT id FROM events WHERE type = 'leave' AND pv = ? LIMIT 1", pv)
+        .toArray();
+      if (existing.length) {
+        this.ctx.storage.sql.exec(
+          "UPDATE events SET ts = ?, dur = MAX(dur, ?), sc = MAX(sc, ?) WHERE id = ?",
+          now,
+          dur,
+          sc,
+          existing[0].id
+        );
+        updated = true;
+      }
+    }
+
+    if (!updated) {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO events (ts, day, type, path, target, label, ref, utm, vp, cs, country, dur, sc, vid, pv)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        now,
+        day,
+        type,
+        path,
+        target,
+        label,
+        ref,
+        utm,
+        vp,
+        cs,
+        country,
+        dur,
+        sc,
+        vid,
+        pv
+      );
+    }
+
+    // Ensure the single coordinator alarm is armed (checked at most once per site per day)
+    if (this.coordinatorArmedDay !== day) {
+      this.coordinatorArmedDay = day;
+      await this.env.SITE_ANALYTICS.getByName(COORDINATOR_DO_NAME).armCoordinator();
+    }
+
+    return { ok: true };
+  }
+
+  buildDayReport(day, siteOverride = "") {
+    const sql = this.ctx.storage.sql;
+    const site = normalizeHost(siteOverride || this.getMeta("site") || "unknown");
+
+    const countsRows = sql
+      .exec("SELECT type, COUNT(*) AS count FROM events WHERE day = ? GROUP BY type", day)
+      .toArray();
+    const counts = Object.fromEntries(countsRows.map((r) => [r.type, Number(r.count)]));
+
+    const uniquesRow = sql
+      .exec(
+        "SELECT COUNT(DISTINCT vid) AS uniques FROM events WHERE day = ? AND type = 'view' AND vid != ''",
+        day
+      )
+      .one();
+
+    const leaveRows = sql
+      .exec("SELECT path, dur, sc FROM events WHERE day = ? AND type = 'leave'", day)
+      .toArray();
+
+    const allDurs = leaveRows.map((r) => Number(r.dur)).sort((a, b) => a - b);
+    const allScs = leaveRows.map((r) => Number(r.sc)).sort((a, b) => a - b);
+
+    const leaveByPath = new Map();
+    for (const r of leaveRows) {
+      let bucket = leaveByPath.get(r.path);
+      if (!bucket) {
+        bucket = { durs: [], scs: [] };
+        leaveByPath.set(r.path, bucket);
+      }
+      bucket.durs.push(Number(r.dur));
+      bucket.scs.push(Number(r.sc));
+    }
+
+    const pages = sql
+      .exec(
+        `SELECT path,
+                COUNT(*) AS views,
+                COUNT(DISTINCT CASE WHEN vid != '' THEN vid END) AS uniques
+         FROM events
+         WHERE day = ? AND type = 'view'
+         GROUP BY path
+         ORDER BY views DESC
+         LIMIT 20`,
+        day
+      )
+      .toArray()
+      .map((row) => {
+        const b = leaveByPath.get(row.path);
+        return {
+          path: row.path,
+          views: Number(row.views),
+          uniques: Number(row.uniques),
+          median_dur: b ? median(b.durs.sort((a, z) => a - z)) : 0,
+          median_sc: b ? median(b.scs.sort((a, z) => a - z)) : 0,
+        };
+      });
+
+    const top_clicks = sql
+      .exec(
+        `SELECT target, label, path, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'click'
+         GROUP BY target, label, path
+         ORDER BY count DESC
+         LIMIT 15`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ target: r.target, label: r.label, path: r.path, count: Number(r.count) }));
+
+    const top_actions = sql
+      .exec(
+        `SELECT target, label, path, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'action'
+         GROUP BY target, label, path
+         ORDER BY count DESC
+         LIMIT 15`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ target: r.target, label: r.label, path: r.path, count: Number(r.count) }));
+
+    const top_notes = sql
+      .exec(
+        `SELECT target, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'note'
+         GROUP BY target
+         ORDER BY count DESC
+         LIMIT 10`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ target: r.target, count: Number(r.count) }));
+
+    const top_filters = sql
+      .exec(
+        `SELECT target, path, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'filter'
+         GROUP BY target, path
+         ORDER BY count DESC
+         LIMIT 10`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ target: r.target, path: r.path, count: Number(r.count) }));
+
+    const top_referrers = sql
+      .exec(
+        `SELECT ref, utm, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'view'
+         GROUP BY ref, utm
+         ORDER BY count DESC
+         LIMIT 10`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ ref: r.ref, utm: r.utm, count: Number(r.count) }));
+
+    const top_countries = sql
+      .exec(
+        `SELECT country, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'view' AND country != ''
+         GROUP BY country
+         ORDER BY count DESC
+         LIMIT 10`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ country: r.country, count: Number(r.count) }));
+
+    const top_craft = sql
+      .exec(
+        `SELECT target, label, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'craft'
+         GROUP BY target, label
+         ORDER BY count DESC
+         LIMIT 10`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ target: r.target, label: r.label, count: Number(r.count) }));
+
+    const viewports = sql
+      .exec(
+        `SELECT vp, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'view' AND vp != ''
+         GROUP BY vp
+         ORDER BY count DESC`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ vp: r.vp, count: Number(r.count) }));
+
+    const schemes = sql
+      .exec(
+        `SELECT cs, COUNT(*) AS count
+         FROM events
+         WHERE day = ? AND type = 'view' AND cs != ''
+         GROUP BY cs
+         ORDER BY count DESC`,
+        day
+      )
+      .toArray()
+      .map((r) => ({ cs: r.cs, count: Number(r.count) }));
+
+    return {
+      site,
+      day,
+      views: counts.view || 0,
+      uniques: Number(uniquesRow.uniques || 0),
+      clicks: counts.click || 0,
+      notes: counts.note || 0,
+      filters: counts.filter || 0,
+      craft: counts.craft || 0,
+      actions: counts.action || 0,
+      median_dur: median(allDurs),
+      median_sc: median(allScs),
+      pages,
+      top_clicks,
+      top_actions,
+      top_notes,
+      top_filters,
+      top_referrers,
+      top_countries,
+      top_craft,
+      viewports,
+      schemes,
+    };
+  }
+
+  saveSummary(report, digestSent = false) {
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO daily_summary
+        (day, views, uniques, clicks, notes, filters, craft, actions, median_dur, median_sc, digest_sent, summary_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      report.day,
+      report.views,
+      report.uniques,
+      report.clicks,
+      report.notes,
+      report.filters,
+      report.craft,
+      report.actions,
+      report.median_dur,
+      report.median_sc,
+      digestSent ? 1 : 0,
+      JSON.stringify(report)
+    );
+  }
+
+  pruneOldEvents() {
+    const retentionDays = clampInt(this.env.RETENTION_DAYS ?? 90, 7, 3650);
+    const cutoff = Date.now() - retentionDays * DAY_MS;
+    this.ctx.storage.sql.exec("DELETE FROM events WHERE ts < ?", cutoff);
+  }
+
+  async rollupDay(day, { site = "", save = true, prune = false } = {}) {
+    const report = this.buildDayReport(day, site);
+    if (save) this.saveSummary(report, false);
+    if (prune) this.pruneOldEvents();
+    return report;
+  }
+
+  async markDigestSent(day) {
+    this.ctx.storage.sql.exec("UPDATE daily_summary SET digest_sent = 1 WHERE day = ?", day);
+  }
+
+  async getSiteStats(site, daysRaw = 14) {
+    const days = clampInt(daysRaw, 1, 90);
+    const today = utcDayString();
+    const todayReport = this.buildDayReport(today, site);
+    const history = this.ctx.storage.sql
+      .exec(
+        `SELECT day, views, uniques, clicks, notes, filters, craft, actions, median_dur, median_sc, digest_sent
+         FROM daily_summary
+         ORDER BY day DESC
+         LIMIT ?`,
+        days
+      )
+      .toArray();
+    return { site: todayReport.site, today: todayReport, history };
+  }
+
+  async runCombinedDigest(day, { sites = null, dryRun = false, force = false, prune = false } = {}) {
+    const targetDay = /^\d{4}-\d{2}-\d{2}$/.test(day || "")
+      ? day
+      : utcDayString(new Date(Date.now() - DAY_MS));
+    const targetSites = sites?.length ? sites : configuredSites(this.env);
+
+    const reports = await Promise.all(
+      targetSites.map((site) =>
+        this.env.SITE_ANALYTICS.getByName(site).rollupDay(targetDay, {
+          site,
+          save: !dryRun,
+          prune: !dryRun && prune,
+        })
+      )
+    );
+
+    const skipEmpty = String(this.env.SKIP_EMPTY_DIGEST ?? "true").toLowerCase() === "true";
+    const totalActivity = reports.reduce((sum, r) => sum + reportActivityTotal(r), 0);
+    const digest = formatCombinedDigest(targetDay, reports);
+
+    let sent = false;
+    let status = "skipped_empty";
+
+    if (dryRun) {
+      status = "dry_run";
+    } else if (totalActivity === 0 && skipEmpty && !force) {
+      status = "skipped_empty";
+    } else if (!this.env.EMAIL || !this.env.DIGEST_TO) {
+      status = "email_not_configured";
+      console.log(
+        JSON.stringify({
+          message: "digest email skipped: DIGEST_TO or EMAIL binding missing",
+          day: targetDay,
+          sites: targetSites,
+        })
+      );
+    } else {
+      try {
+        await this.env.EMAIL.send({
+          from: this.env.DIGEST_FROM || "digest@seanhunter.dev",
+          to: this.env.DIGEST_TO,
+          subject: digest.subject,
+          text: digest.text,
+          html: digest.html,
+        });
+        sent = true;
+        status = "sent";
+        await Promise.all(
+          targetSites.map((site) => this.env.SITE_ANALYTICS.getByName(site).markDigestSent(targetDay))
+        );
+        console.log(
+          JSON.stringify({
+            message: "combined daily digest sent",
+            day: targetDay,
+            sites: targetSites,
+            views: reports.reduce((s, r) => s + r.views, 0),
+            clicks: reports.reduce((s, r) => s + r.clicks, 0),
+          })
+        );
+      } catch (err) {
+        status = "send_failed";
+        console.error(
+          JSON.stringify({
+            message: "combined daily digest send failed",
+            day: targetDay,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    }
+
+    return {
+      day: targetDay,
+      sites: targetSites,
+      status,
+      sent,
+      reports,
+      preview: dryRun ? { subject: digest.subject, text: digest.text } : undefined,
+    };
+  }
+
+  async alarm() {
+    // Only the coordinator instance fans out the combined digest
+    if (this.getMeta("role") !== "coordinator") {
+      await this.env.SITE_ANALYTICS.getByName(COORDINATOR_DO_NAME).armCoordinator();
+      return;
+    }
+
+    try {
+      const yesterday = utcDayString(new Date(Date.now() - DAY_MS));
+      await this.runCombinedDigest(yesterday, { prune: true });
+    } finally {
+      const nextAt = nextAlarmTimestamp(this.env.DIGEST_HOUR_UTC);
+      await this.ctx.storage.setAlarm(nextAt);
+      console.log(JSON.stringify({ message: "next coordinator alarm scheduled", alarm_at: new Date(nextAt).toISOString() }));
+    }
+  }
+}
+
+/* ==========================================================================
+   Worker Entrypoint
+   ========================================================================== */
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const sites = configuredSites(env);
+
+    try {
+      // 1. First-party / allowlisted cross-origin beacon ingestion
+      if (url.pathname === "/_e") {
+        const resolved = resolveSiteFromRequest(request, url, sites);
+
+        if (request.method === "OPTIONS") {
+          if (!resolved) return new Response(null, { status: 403 });
+          return new Response(null, { status: 204, headers: corsHeaders(resolved.origin) });
+        }
+
+        if (request.method !== "POST") {
+          return new Response(null, { status: 405, headers: { allow: "POST, OPTIONS" } });
+        }
+
+        if (!resolved) {
+          return new Response(null, { status: 403 });
+        }
+
+        const headers = corsHeaders(resolved.origin);
+
+        const contentLength = Number(request.headers.get("content-length") || 0);
+        if (contentLength > MAX_BEACON_BYTES) {
+          return new Response(null, { status: 413, headers });
+        }
+
+        const raw = await request.text();
+        if (!raw || raw.length > MAX_BEACON_BYTES) {
+          return new Response(null, { status: 400, headers });
+        }
+
+        let payload;
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          return new Response(null, { status: 400, headers });
+        }
+
+        if (!payload || typeof payload !== "object" || !ALLOWED_TYPES.has(payload.t)) {
+          return new Response(null, { status: 400, headers });
+        }
+
+        const stub = env.SITE_ANALYTICS.getByName(resolved.site);
+        const enriched = {
+          ...payload,
+          site: resolved.site,
+          ip: request.headers.get("cf-connecting-ip") || "",
+          ua: request.headers.get("user-agent") || "",
+          country: request.cf?.country || "",
+        };
+
+        ctx.waitUntil(
+          stub.recordEvent(enriched).catch((err) => {
+            console.error(
+              JSON.stringify({
+                message: "recordEvent failed",
+                site: resolved.site,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            );
+          })
+        );
+
+        return new Response(null, { status: 204, headers });
+      }
+
+      // 2. Authenticated private stats & manual digest trigger
+      if (url.pathname === "/_stats" || url.pathname === "/_stats/digest") {
+        if (!env.STATS_TOKEN) {
+          return Response.json(
+            { error: "STATS_TOKEN secret not configured" },
+            { status: 503, headers: { "cache-control": "no-store" } }
+          );
+        }
+
+        const ok = await verifyBearerToken(request, env.STATS_TOKEN);
+        if (!ok) {
+          return Response.json(
+            { error: "Unauthorized" },
+            { status: 401, headers: { "cache-control": "no-store" } }
+          );
+        }
+
+        const siteFilter = normalizeHost(url.searchParams.get("site") || "");
+        if (siteFilter && !sites.includes(siteFilter)) {
+          return Response.json(
+            { error: "Unknown site", allowed_sites: sites },
+            { status: 400, headers: { "cache-control": "no-store" } }
+          );
+        }
+        const selectedSites = siteFilter ? [siteFilter] : sites;
+
+        if (url.pathname === "/_stats" && request.method === "GET") {
+          const days = url.searchParams.get("days") || "14";
+          const [siteResults, alarmAt] = await Promise.all([
+            Promise.all(
+              selectedSites.map((site) => env.SITE_ANALYTICS.getByName(site).getSiteStats(site, days))
+            ),
+            env.SITE_ANALYTICS.getByName(COORDINATOR_DO_NAME).getAlarmInfo(),
+          ]);
+
+          if (url.searchParams.get("format") === "text") {
+            const today = utcDayString();
+            const digest = formatCombinedDigest(
+              today,
+              siteResults.map((r) => r.today)
+            );
+            return new Response(digest.text, {
+              headers: {
+                "content-type": "text/plain; charset=utf-8",
+                "cache-control": "no-store",
+              },
+            });
+          }
+
+          return Response.json(
+            {
+              sites: Object.fromEntries(siteResults.map((r) => [r.site, { today: r.today, history: r.history }])),
+              alarm_at: alarmAt,
+            },
+            { headers: { "cache-control": "no-store" } }
+          );
+        }
+
+        if (url.pathname === "/_stats/digest" && request.method === "POST") {
+          const day = url.searchParams.get("day") || "";
+          const dryRun = url.searchParams.get("dry") === "1";
+          const force = url.searchParams.get("force") === "1";
+          const coordinator = env.SITE_ANALYTICS.getByName(COORDINATOR_DO_NAME);
+          const result = await coordinator.runCombinedDigest(day, {
+            sites: selectedSites,
+            dryRun,
+            force,
+          });
+          return Response.json(result, { headers: { "cache-control": "no-store" } });
+        }
+
+        return new Response(null, { status: 405 });
+      }
+
+      return new Response("Not Found", { status: 404 });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          message: "unhandled worker error",
+          path: url.pathname,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return Response.json({ error: "Internal server error" }, { status: 500 });
+    }
+  },
+};

@@ -5,7 +5,7 @@ Static personal site built in raw HTML, CSS, and vanilla JS. Zero build step, ze
 ## Principles for Edits
 - **Show, don't state.** Keep copy calm, understated, and outcome-focused. Do not add self-congratulatory copy about craft, minimalism, or zero dependencies to visible UI.
 - **No build step or dependencies.** Ship every file as written. Keep View Source cleanly indented.
-- **Preserve relative paths** (`assets/...` in `index.html`, `../assets/...` in `projects/index.html` and `links/index.html`) so the site works at `/` or any subpath.
+- **Preserve relative paths** (`assets/...` in `index.html`, `../assets/...` in `projects/index.html`, `links/index.html`, and `about/index.html`) so the site works at `/` or any subpath.
 
 ## Content Regions (Exact Markers)
 
@@ -17,9 +17,10 @@ Static personal site built in raw HTML, CSS, and vanilla JS. Zero build step, ze
 | Smaller work | `projects/index.html` | `<!-- @content:projects-smaller:start -->` … `<!-- @content:projects-smaller:end -->` | Compact link rows for utilities/repos |
 | Featured links | `index.html` | `<!-- @content:links-featured:start -->` … `<!-- @content:links-featured:end -->` | Keep top 4–5 highlights |
 | All links | `links/index.html` | `<!-- @content:links-all:start -->` … `<!-- @content:links-all:end -->` | Filterable list; uses `filter-item` + `data-cat` |
+| About | `about/index.html` | `<!-- @content:about:start -->` … `<!-- @content:about:end -->` | Brief personal bio & sensibilities |
 
 ## Filter Taxonomies (Must Match `assets/site.css` `:has()` Rules)
-- **Projects (`projects/index.html`)**: `data-cat` takes one or more space-separated tokens from: `ai`, `platforms`, `tools`.
+- **Projects (`projects/index.html`)**: `data-cat` takes one or more space-separated tokens from: `ai`, `platforms`, `tools`, `web`.
 - **Links (`links/index.html`)**: `data-cat` takes a single value from: `systems`, `design`, `essays`, `tools`.
 - If you add a new category, add a matching radio input + label in `.segmented` AND a matching `:has(#id:checked)` rule in `assets/site.css`.
 

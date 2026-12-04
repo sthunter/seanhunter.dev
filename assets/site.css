@@ -1,7 +1,7 @@
 /* ==========================================================================
    seanhunter.dev
    "For you to sleep at night, the aesthetic, the quality, has to be carried
-    all the way through." — Steve Jobs, Playboy (February 1985)
+    all the way through." — Steve Jobs (1985)
    ========================================================================== */
 
 @layer reset, tokens, fonts, base, layout, components, motion;
@@ -550,6 +550,21 @@
     font-weight: 450;
   }
 
+  .prose {
+    margin-top: 1.5rem;
+    max-width: 56ch;
+    display: grid;
+    gap: 1.15rem;
+    font-size: var(--text-lg);
+    line-height: 1.68;
+    color: var(--ink-2);
+  }
+
+  .prose em {
+    font-style: italic;
+    color: var(--ink);
+  }
+
   .subtle-link {
     display: inline-flex;
     align-items: center;
@@ -702,6 +717,15 @@
     align-items: center;
     gap: 1rem;
     font-size: 0.8rem;
+  }
+
+  .project-status {
+    font: 400 0.66rem / 1.2 var(--font-mono);
+    color: var(--muted);
+    padding: 0.18rem 0.48rem;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 999px;
   }
 
   .project-actions a {
@@ -945,6 +969,7 @@
   .filter-scope:has(#p-ai:checked)        .filter-item:not([data-cat~="ai"]),
   .filter-scope:has(#p-platforms:checked) .filter-item:not([data-cat~="platforms"]),
   .filter-scope:has(#p-tools:checked)     .filter-item:not([data-cat~="tools"]),
+  .filter-scope:has(#p-web:checked)       .filter-item:not([data-cat~="web"]),
   .filter-scope:has(#f-systems:checked)   .filter-item:not([data-cat="systems"]),
   .filter-scope:has(#f-design:checked)    .filter-item:not([data-cat="design"]),
   .filter-scope:has(#f-essays:checked)    .filter-item:not([data-cat="essays"]),

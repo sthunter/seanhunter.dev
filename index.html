@@ -3,15 +3,59 @@
   seanhunter.dev
 
   "For you to sleep at night, the aesthetic, the quality, has to be carried
-   all the way through." — Steve Jobs, Playboy (February 1985)
+   all the way through." — Steve Jobs (1985)
 -->
 <html lang="en" class="no-js">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sean Hunter</title>
-  <meta name="description" content="Sean Hunter — principal engineer working on AI systems and developer platforms.">
+  <meta name="description" content="Sean Hunter — building large-scale AI systems and platforms at the intersection of technical rigor and the humanities.">
   <meta name="color-scheme" content="light dark">
+  <link rel="canonical" href="https://seanhunter.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Sean Hunter">
+  <meta property="og:title" content="Sean Hunter">
+  <meta property="og:description" content="Building large-scale AI systems and platforms at the intersection of technical rigor and the humanities.">
+  <meta property="og:url" content="https://seanhunter.dev/">
+  <meta name="twitter:card" content="summary">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://seanhunter.dev/#website",
+        "url": "https://seanhunter.dev/",
+        "name": "Sean Hunter",
+        "description": "Building large-scale AI systems and platforms at the intersection of technical rigor and the humanities.",
+        "inLanguage": "en",
+        "publisher": { "@id": "https://seanhunter.dev/#person" }
+      },
+      {
+        "@type": "Person",
+        "@id": "https://seanhunter.dev/#person",
+        "name": "Sean Hunter",
+        "url": "https://seanhunter.dev/",
+        "description": "Building large-scale AI systems and platforms at the intersection of technical rigor and the humanities.",
+        "alumniOf": {
+          "@type": "CollegeOrUniversity",
+          "name": "San Francisco State University"
+        },
+        "knowsAbout": [
+          "AI Systems",
+          "Developer Platforms",
+          "Software Architecture",
+          "Distributed Systems"
+        ],
+        "sameAs": [
+          "https://github.com/sthunter",
+          "https://www.linkedin.com/in/seanthunter/"
+        ]
+      }
+    ]
+  }
+  </script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%233352ff'/%3E%3Cstop offset='1' stop-color='%236b3fff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='12' cy='12' r='7' fill='url(%23g)'/%3E%3C/svg%3E">
   <link rel="preload" href="assets/fonts/martian-mono-variable.woff2" as="font" type="font/woff2" crossorigin>
   <script>
@@ -42,6 +86,7 @@
           <a href="./" aria-current="page">Home<span class="nav-indicator" aria-hidden="true"></span></a>
           <a href="projects/">Projects</a>
           <a href="links/">Links</a>
+          <a href="about/">About</a>
         </nav>
 
         <button class="theme-toggle" type="button" data-action="scheme" aria-label="Toggle appearance" title="Toggle appearance">
@@ -61,18 +106,23 @@
       <section class="section" aria-labelledby="intro-heading">
         <p class="eyebrow">
           <span class="eyebrow-accent" aria-hidden="true"></span>
-          <span>Principal Engineer · AI &amp; Platforms</span>
+          <span>AI Systems &amp; Platforms</span>
         </p>
 
         <h1 class="hero-heading" id="intro-heading">
-          Building foundational <span class="accent-text">AI systems</span> and developer platforms.
+          Software is an <span class="accent-text">expression</span>.
         </h1>
 
         <p class="intro-copy">
-          I design and build model infrastructure, agent tooling, and the platforms engineering teams rely on to ship with clarity. After ten years without a personal site, this is a place for what I'm working on and a few things worth sharing.
+          A humanities background and an engineer’s discipline. I build platforms and tooling to delight both humans and agents. Every detail across the stack tells a story.
+        </p>
+
+        <p class="intro-copy">
+          After ten years without a personal site, this is a place for what I’m building and a few things worth sharing.
         </p>
 
         <div class="intro-links">
+          <a class="subtle-link" href="about/">About <span class="arrow" aria-hidden="true">→</span></a>
           <a class="subtle-link" href="https://github.com/sthunter" rel="me">GitHub <span class="arrow" aria-hidden="true">↗</span></a>
           <a class="subtle-link" href="https://www.linkedin.com/in/seanthunter/" rel="me">LinkedIn <span class="arrow" aria-hidden="true">↗</span></a>
         </div>
@@ -92,23 +142,24 @@
             <article class="project-row">
               <div class="project-head">
                 <div class="project-name-wrap">
-                  <span class="live-dot" aria-hidden="true"></span>
-                  <h3 class="project-name">Meridian</h3>
+                  <h3 class="project-name">Shogen</h3>
+                  <span class="project-status">In development</span>
                 </div>
                 <div class="project-actions">
-                  <a href="https://example.com/" target="_blank" rel="noopener">Website <span class="arrow" aria-hidden="true">↗</span></a>
-                  <a href="https://github.com/sthunter" target="_blank" rel="noopener">GitHub <span class="arrow" aria-hidden="true">↗</span></a>
+                  <a href="https://shogen.sh/" target="_blank" rel="noopener">Website <span class="arrow" aria-hidden="true">↗</span></a>
+                  <a href="https://github.com/sthunter/shogen" target="_blank" rel="noopener">GitHub <span class="arrow" aria-hidden="true">↗</span></a>
                 </div>
               </div>
 
               <p class="project-desc">
-                Deterministic routing, replay, and evaluation harness for multi-model AI workflows—making model changes as diffable and testable as code.
+                Local-first CLI and TUI that turns AI agent orchestration into a deterministic process—running plans in isolated worktrees with scoped context, command-backed verification, and recorded decisions.
               </p>
 
               <div class="project-foot">
                 <div class="meta-tags">
                   <span>AI Systems</span>
-                  <span>TypeScript</span>
+                  <span>Rust</span>
+                  <span>SQLite</span>
                   <span>2026</span>
                 </div>
               </div>
@@ -116,7 +167,7 @@
               <details class="note-drawer">
                 <summary>Note</summary>
                 <p class="note-body">
-                  Stores prompt trees, tool traces, and latency distributions as content-addressed snapshots so regressions surface locally before reaching production.
+                  Built in Rust over a single SQLite store in <code>~/.shogen/</code> with no network calls of its own and zero trace left in target repos. Dispatches headless or interactive sessions across Claude Code and OpenCode, keeps overlapping scopes apart, and pauses at operator checkpoints.
                 </p>
               </details>
             </article>
@@ -127,22 +178,22 @@
               <div class="project-head">
                 <div class="project-name-wrap">
                   <span class="live-dot" aria-hidden="true"></span>
-                  <h3 class="project-name">Kiln</h3>
+                  <h3 class="project-name">Lauren Hunter Design</h3>
                 </div>
                 <div class="project-actions">
-                  <a href="https://example.com/" target="_blank" rel="noopener">Website <span class="arrow" aria-hidden="true">↗</span></a>
-                  <a href="https://github.com/sthunter" target="_blank" rel="noopener">GitHub <span class="arrow" aria-hidden="true">↗</span></a>
+                  <a href="https://www.laurenhunterdesign.com/?utm_source=seanhunter.dev&amp;utm_medium=referral&amp;utm_campaign=projects&amp;utm_content=home" target="_blank" rel="noopener">Website <span class="arrow" aria-hidden="true">↗</span></a>
                 </div>
               </div>
 
               <p class="project-desc">
-                Local platform runner that mirrors production topology on a laptop—isolated sandboxes, fast cold starts, and declarative service graphs.
+                Website for a Twin Cities residential interior design studio—editorial showcase, mood boards, services, and journal backed by CMS-driven static publishing.
               </p>
 
               <div class="project-foot">
                 <div class="meta-tags">
-                  <span>Platforms</span>
-                  <span>Go / Rust</span>
+                  <span>Web</span>
+                  <span>Next.js</span>
+                  <span>Contentful</span>
                   <span>2026</span>
                 </div>
               </div>
@@ -150,73 +201,7 @@
               <details class="note-drawer">
                 <summary>Note</summary>
                 <p class="note-body">
-                  Built around a single invariant: onboarding a service takes one manifest and zero wiki pages, with sub-second restarts that keep engineers in flow.
-                </p>
-              </details>
-            </article>
-          </li>
-
-          <li class="glide-item">
-            <article class="project-row">
-              <div class="project-head">
-                <div class="project-name-wrap">
-                  <h3 class="project-name">Tracebook</h3>
-                </div>
-                <div class="project-actions">
-                  <a href="https://example.com/" target="_blank" rel="noopener">Website <span class="arrow" aria-hidden="true">↗</span></a>
-                  <a href="https://github.com/sthunter" target="_blank" rel="noopener">GitHub <span class="arrow" aria-hidden="true">↗</span></a>
-                </div>
-              </div>
-
-              <p class="project-desc">
-                Streaming inspector for agent runs—turning raw JSON tool traces into fast, legible timelines built for debugging real failures.
-              </p>
-
-              <div class="project-foot">
-                <div class="meta-tags">
-                  <span>Observability</span>
-                  <span>Web Platform</span>
-                  <span>2026</span>
-                </div>
-              </div>
-
-              <details class="note-drawer">
-                <summary>Note</summary>
-                <p class="note-body">
-                  Built on Web Streams, IndexedDB, and virtualized rows to scrub 100k+ token traces smoothly at 120fps directly in the browser.
-                </p>
-              </details>
-            </article>
-          </li>
-
-          <li class="glide-item">
-            <article class="project-row">
-              <div class="project-head">
-                <div class="project-name-wrap">
-                  <h3 class="project-name">Vellum</h3>
-                </div>
-                <div class="project-actions">
-                  <a href="https://example.com/" target="_blank" rel="noopener">Website <span class="arrow" aria-hidden="true">↗</span></a>
-                  <a href="https://github.com/sthunter" target="_blank" rel="noopener">GitHub <span class="arrow" aria-hidden="true">↗</span></a>
-                </div>
-              </div>
-
-              <p class="project-desc">
-                Small interactive prototypes exploring calmer AI interfaces—latency masking, legible uncertainty, and direct manipulation beyond chat boxes.
-              </p>
-
-              <div class="project-foot">
-                <div class="meta-tags">
-                  <span>Interaction</span>
-                  <span>Prototypes</span>
-                  <span>2026</span>
-                </div>
-              </div>
-
-              <details class="note-drawer">
-                <summary>Note</summary>
-                <p class="note-body">
-                  A series of focused browser experiments testing how AI tools can borrow from physical instruments and editorial software.
+                  Statically generated with Next.js 16 and React 19 on Vercel, pairing a custom Contentful image loader with structured JSON-LD entity graphs, an llms.txt index, and end-to-end UTM attribution into inquiry forms.
                 </p>
               </details>
             </article>
@@ -314,6 +299,10 @@
       <a class="palette-item" href="links/" role="option">
         <span>Links</span>
         <span class="palette-hint">/links/</span>
+      </a>
+      <a class="palette-item" href="about/" role="option">
+        <span>About</span>
+        <span class="palette-hint">/about/</span>
       </a>
       <button class="palette-item" type="button" data-action="scheme" role="option">
         <span>Switch appearance</span>

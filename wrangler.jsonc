@@ -1,0 +1,52 @@
+{
+  "name": "seanhunter-dev",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-29",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".",
+    "run_worker_first": ["/_e", "/_stats", "/_stats/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SITE_ANALYTICS",
+        "class_name": "SiteAnalytics"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SiteAnalytics"]
+    }
+  ],
+  "send_email": [
+    {
+      "name": "EMAIL"
+    }
+  ],
+  "vars": {
+    // Comma-separated canonical hostnames allowed to send beacons (www. is normalized automatically)
+    "SITES": "seanhunter.dev,shogen.sh",
+    "DIGEST_FROM": "digest@seanhunter.dev",
+    // 14:00 UTC = 8:00 AM CST / 9:00 AM CDT
+    "DIGEST_HOUR_UTC": "14",
+    "SKIP_EMPTY_DIGEST": "true",
+    "RETENTION_DAYS": "90"
+    // Set secrets via `npx wrangler secret put <NAME>`:
+    //   STATS_TOKEN  — bearer token for GET /_stats and POST /_stats/digest
+    //   DIGEST_TO    — verified destination email address for daily digests
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  }
+}

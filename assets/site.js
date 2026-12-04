@@ -158,6 +158,7 @@ function cycleScheme(originEvent) {
     try { localStorage.setItem('scheme', next); } catch {}
     syncSchemeUI();
     announce(`Appearance set to ${LABELS[next]}`);
+    track('craft', 'scheme', next);
   };
 
   if (!document.startViewTransition || reducedMotion.matches) {
@@ -207,6 +208,7 @@ function openPalette() {
   palette.showModal();
   paletteInput?.focus();
   updateSelection(0);
+  track('craft', 'palette');
 }
 
 if (palette) {
@@ -261,16 +263,189 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+/* ---------- First-party cookieless analytics beacon ---------- */
+const TRACKING_ENABLED = (() => {
+  if (navigator.globalPrivacyControl || navigator.doNotTrack === '1') return false;
+  const h = location.hostname;
+  if (h === 'seanhunter.dev' || h === 'www.seanhunter.dev') return true;
+  try {
+    if (new URLSearchParams(location.search).has('beacon')) {
+      sessionStorage.setItem('beacon', '1');
+    }
+    return sessionStorage.getItem('beacon') === '1';
+  } catch {
+    return false;
+  }
+})();
+
+function makePageViewId() {
+  if (crypto.randomUUID) return crypto.randomUUID().slice(0, 12);
+  const b = new Uint8Array(6);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+function sendBeaconEvent(payload) {
+  if (!TRACKING_ENABLED) return;
+  try {
+    const body = JSON.stringify(payload);
+    if (navigator.sendBeacon && navigator.sendBeacon('/_e', body)) return;
+    fetch('/_e', { method: 'POST', body, keepalive: true }).catch(() => {});
+  } catch {}
+}
+
+function track(type, target = '', label = '') {
+  const payload = { t: type, p: location.pathname };
+  if (target) payload.tg = String(target).slice(0, 200);
+  if (label) payload.lb = String(label).slice(0, 120);
+  sendBeaconEvent(payload);
+}
+
+function initAnalytics() {
+  if (!TRACKING_ENABLED) return;
+
+  let pv = makePageViewId();
+  let viewSent = false;
+  let leaveSent = false;
+  let engagedMs = 0;
+  let visibleSince = document.visibilityState === 'visible' ? performance.now() : null;
+  let maxScroll = 0;
+
+  const measureScroll = () => {
+    const doc = document.documentElement;
+    const total = Math.max(1, doc.scrollHeight);
+    const pct = Math.min(100, Math.round(((scrollY + innerHeight) / total) * 100));
+    if (pct > maxScroll) maxScroll = pct;
+  };
+
+  const sendView = () => {
+    if (viewSent) return;
+    viewSent = true;
+    measureScroll();
+
+    let ref = '';
+    if (document.referrer) {
+      try {
+        const u = new URL(document.referrer);
+        if (u.origin !== location.origin) ref = u.hostname;
+      } catch {}
+    }
+
+    const params = new URLSearchParams(location.search);
+    const utmSource = params.get('utm_source') || '';
+    const utmCampaign = params.get('utm_campaign') || '';
+    const utm = [utmSource, utmCampaign].filter(Boolean).join('/');
+
+    const vp = innerWidth < 640 ? 'sm' : innerWidth < 1024 ? 'md' : 'lg';
+    const cs = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+
+    sendBeaconEvent({
+      t: 'view',
+      p: location.pathname,
+      pv,
+      ref: ref.slice(0, 120),
+      utm: utm.slice(0, 120),
+      vp,
+      cs,
+    });
+  };
+
+  const flushLeave = () => {
+    if (leaveSent || !viewSent) return;
+    if (visibleSince !== null) {
+      engagedMs += performance.now() - visibleSince;
+      visibleSince = null;
+    }
+    measureScroll();
+    leaveSent = true;
+    sendBeaconEvent({
+      t: 'leave',
+      p: location.pathname,
+      pv,
+      dur: Math.min(3600, Math.max(0, Math.round(engagedMs / 1000))),
+      sc: maxScroll,
+    });
+  };
+
+  if (document.visibilityState === 'visible') {
+    sendView();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      visibleSince = performance.now();
+      leaveSent = false;
+      sendView();
+    } else {
+      flushLeave();
+    }
+  });
+
+  addEventListener('pagehide', flushLeave);
+  addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    pv = makePageViewId();
+    viewSent = false;
+    leaveSent = false;
+    engagedMs = 0;
+    maxScroll = 0;
+    visibleSince = document.visibilityState === 'visible' ? performance.now() : null;
+    if (document.visibilityState === 'visible') sendView();
+  });
+  addEventListener('scroll', measureScroll, { passive: true });
+
+  // Outbound link clicks (left-click and middle-click)
+  const handleOutboundLink = (e) => {
+    const link = e.target.closest('a[href]');
+    if (!link) return;
+    try {
+      const url = new URL(link.href, location.href);
+      if (url.origin === location.origin || !/^https?:$/.test(url.protocol)) return;
+      const target = `${url.host}${url.pathname}`.replace(/\/$/, '');
+      const projectName = link.closest('.project-row')?.querySelector('.project-name')?.textContent?.trim();
+      const rawText = link.querySelector('.link-title')?.textContent?.trim() || link.textContent.replace(/[↗→]/g, '').trim();
+      const label = projectName ? `${projectName} · ${rawText}` : rawText;
+      track('click', target, label);
+    } catch {}
+  };
+
+  document.addEventListener('click', handleOutboundLink);
+  document.addEventListener('auxclick', (e) => {
+    if (e.button === 1) handleOutboundLink(e);
+  });
+
+  // Technical note drawer expansions
+  for (const drawer of document.querySelectorAll('details.note-drawer')) {
+    drawer.addEventListener('toggle', () => {
+      if (!drawer.open) return;
+      const name = drawer.closest('.project-row')?.querySelector('.project-name')?.textContent?.trim() || 'note';
+      track('note', name);
+    });
+  }
+
+  // Category filter usage
+  for (const bar of document.querySelectorAll('.segmented')) {
+    bar.addEventListener('change', () => {
+      const checked = bar.querySelector('input[type="radio"]:checked');
+      const label = checked && bar.querySelector(`label[for="${checked.id}"]`)?.textContent?.trim();
+      if (label) track('filter', label);
+    });
+  }
+}
+
 /* ---------- Boot ---------- */
 initNavPill();
 initSegmented();
 bindGlideLists();
 syncSchemeUI();
+initAnalytics();
 
 /* ---------- DevTools Easter Egg ("The back of the fence") ---------- */
 function measuredAssets() {
   const nav = performance.getEntriesByType('navigation')[0];
-  const res = performance.getEntriesByType('resource').filter((e) => e.initiatorType !== 'fetch');
+  const res = performance.getEntriesByType('resource').filter(
+    (e) => e.initiatorType !== 'fetch' && e.initiatorType !== 'beacon'
+  );
   const rows = [];
   if (nav) {
     rows.push({
@@ -294,6 +469,7 @@ window.xray = () => {
   const on = root.dataset.xray !== 'on';
   if (on) root.dataset.xray = 'on';
   else delete root.dataset.xray;
+  if (on) track('craft', 'xray');
   console.log(
     `%c xray %c ${on ? 'on — showing 43.5rem measure, 1.65rem baseline & semantic seams. Run xray() again to close.' : 'off'}`,
     'background:linear-gradient(135deg,#3b5bff,#734dff);color:#fff;padding:2px 6px;border-radius:3px;font-weight:600;',
@@ -303,6 +479,7 @@ window.xray = () => {
 };
 
 window.vanilla = () => {
+  track('craft', 'vanilla');
   const assets = measuredAssets();
   const totalKB = assets.reduce((s, a) => s + a.kb, 0).toFixed(1);
   console.log(
@@ -338,7 +515,7 @@ function printConsoleColophon() {
   console.log(
     '\n%c● seanhunter.dev%cGood eye — you checked the back of the fence.\n\n' +
     '%c“For you to sleep at night, the aesthetic, the quality, has to be carried all the way through.”\n' +
-    '%c— Steve Jobs, Playboy (February 1985)\n\n' +
+    '%c— Steve Jobs (1985)\n\n' +
     '%cTry %cxray()%c to inspect the layout seams, or %cvanilla()%c for the ingredients.\n',
     badge,
     title,

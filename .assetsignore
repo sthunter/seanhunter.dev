@@ -1,0 +1,15 @@
+worker.js
+wrangler.jsonc
+AGENTS.md
+README.md
+.assetsignore
+.gitignore
+.git
+.git/**
+.wrangler
+.wrangler/**
+.dev.vars
+.DS_Store
+**/.DS_Store
+node_modules
+node_modules/**
