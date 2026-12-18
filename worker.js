@@ -227,7 +227,8 @@ function escapeHtml(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function randomHex(bytes = 16) {
@@ -2211,6 +2212,151 @@ async function handleLinksApi(request, url, env, sites) {
 }
 
 /* ==========================================================================
+   Edge Link Injection (HTMLRewriter for / and /links/)
+   ========================================================================== */
+
+const LINK_PAGE_MODES = {
+  "/": "featured",
+  "/index.html": "featured",
+  "/links": "all",
+  "/links/": "all",
+  "/links/index.html": "all",
+};
+const DEFAULT_LINKS_SITE = "seanhunter.dev";
+const REWRITTEN_HTML_CACHE_CONTROL = "public, max-age=0, must-revalidate";
+
+class LinksListElementRewriter {
+  constructor(innerHtml) {
+    this.innerHtml = innerHtml;
+  }
+
+  element(element) {
+    element.setInnerContent(this.innerHtml, { html: true });
+  }
+}
+
+function safeLinkHref(rawUrl) {
+  const value = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  if (!value || /^\s*(?:javascript|data|vbscript):/i.test(value)) {
+    return "#";
+  }
+  return escapeHtml(value);
+}
+
+function renderLinkListItem(link, { filterable }) {
+  const href = safeLinkHref(link?.url);
+  const title = escapeHtml(link?.title || "");
+  const author = typeof link?.author === "string" ? link.author.trim() : "";
+  const domain = escapeHtml(link?.domain || "");
+  const note = escapeHtml(link?.note || "");
+
+  const titleHtml = author
+    ? `<span class="link-title">${title} <span class="link-by">— ${escapeHtml(author)}</span></span>`
+    : `<span class="link-title">${title}</span>`;
+
+  let liOpen = '<li class="glide-item">';
+  if (filterable) {
+    const category = ALLOWED_LINK_CATEGORIES.has(link?.category) ? link.category : "systems";
+    liOpen = `<li class="glide-item filter-item" data-cat="${escapeHtml(category)}">`;
+  }
+
+  return [
+    `          ${liOpen}`,
+    `            <a class="link-row" href="${href}" target="_blank" rel="noopener">`,
+    `              ${titleHtml}`,
+    `              <span class="link-domain">${domain} ↗</span>`,
+    `              <span class="link-note">${note}</span>`,
+    `            </a>`,
+    `          </li>`,
+  ].join("\n");
+}
+
+function renderLinksListInnerHtml(links, mode) {
+  const filterable = mode === "all";
+  if (!links.length) return "\n        ";
+  const items = links.map((link) => renderLinkListItem(link, { filterable })).join("\n\n");
+  return `\n${items}\n        `;
+}
+
+function stripConditionalHeaders(request) {
+  if (!request.headers.has("if-none-match") && !request.headers.has("if-modified-since")) {
+    return request;
+  }
+  const headers = new Headers(request.headers);
+  headers.delete("if-none-match");
+  headers.delete("if-modified-since");
+  return new Request(request, { headers });
+}
+
+function rewrittenHtmlHeaders(sourceHeaders) {
+  const headers = new Headers(sourceHeaders);
+  headers.set("cache-control", REWRITTEN_HTML_CACHE_CONTROL);
+  headers.delete("content-length");
+  headers.delete("etag");
+  headers.delete("last-modified");
+  return headers;
+}
+
+async function handleLinkPageRequest(request, url, env, mode) {
+  if (!env.ASSETS) {
+    return new Response("Not Found", { status: 404 });
+  }
+
+  const assetResponse = await env.ASSETS.fetch(stripConditionalHeaders(request));
+  if (assetResponse.status !== 200) {
+    return assetResponse;
+  }
+
+  let links;
+  try {
+    if (!env.SITE_LINKS) {
+      throw new Error("SITE_LINKS binding not configured");
+    }
+    const stub = env.SITE_LINKS.getByName(DEFAULT_LINKS_SITE);
+    const rawLinks = mode === "featured"
+      ? await stub.listLinks({ featured: true })
+      : await stub.listLinks();
+    if (!Array.isArray(rawLinks)) {
+      throw new Error("SiteLinks.listLinks returned a non-array response");
+    }
+    links = mode === "featured" ? rawLinks.slice(0, 5) : rawLinks;
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: "SiteLinks lookup failed; falling back to static asset",
+        path: url.pathname,
+        mode,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return assetResponse;
+  }
+
+  if (request.method === "HEAD") {
+    if (assetResponse.body) {
+      await assetResponse.body.cancel().catch(() => {});
+    }
+    return new Response(null, {
+      status: assetResponse.status,
+      statusText: assetResponse.statusText,
+      headers: rewrittenHtmlHeaders(assetResponse.headers),
+    });
+  }
+
+  const selector = mode === "featured" ? 'ol[data-links="featured"]' : 'ol[data-links="all"]';
+  const innerHtml = renderLinksListInnerHtml(links, mode);
+  const rewritten = new HTMLRewriter()
+    .on(selector, new LinksListElementRewriter(innerHtml))
+    .transform(assetResponse);
+
+  return new Response(rewritten.body, {
+    status: rewritten.status,
+    statusText: rewritten.statusText,
+    headers: rewrittenHtmlHeaders(rewritten.headers),
+  });
+}
+
+/* ==========================================================================
    Worker Entrypoint
    ========================================================================== */
 
@@ -2361,6 +2507,12 @@ export default {
       // 3. Authenticated private links CMS API
       if (url.pathname === "/_links" || url.pathname.startsWith("/_links/")) {
         return handleLinksApi(request, url, env, sites);
+      }
+
+      // 4. Edge-rendered curated links on / and /links/ with static fallback
+      const linkPageMode = LINK_PAGE_MODES[url.pathname];
+      if (linkPageMode && (request.method === "GET" || request.method === "HEAD")) {
+        return handleLinkPageRequest(request, url, env, linkPageMode);
       }
 
       if (!url.pathname.startsWith("/_") && env.ASSETS) {
