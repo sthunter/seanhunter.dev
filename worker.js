@@ -995,6 +995,30 @@ export class SiteAnalytics extends DurableObject {
      exposes validated CRUD + transactional reorder RPCs.
    ========================================================================== */
 
+const TRACKING_QUERY_PARAMS = new Set(["fbclid", "gclid", "mc_cid", "mc_eid"]);
+
+function stripTrackingParams(urlObj) {
+  for (const key of [...urlObj.searchParams.keys()]) {
+    const lower = key.toLowerCase();
+    if (lower.startsWith("utm_") || TRACKING_QUERY_PARAMS.has(lower)) {
+      urlObj.searchParams.delete(key);
+    }
+  }
+}
+
+function canonicalUrlKey(urlStr) {
+  const parsed = new URL(urlStr);
+  stripTrackingParams(parsed);
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  const port = parsed.port ? `:${parsed.port}` : "";
+  const pathname = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, "") : "/";
+  const sortedParams = [...parsed.searchParams.entries()].sort((a, b) =>
+    a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])
+  );
+  const search = sortedParams.length ? `?${new URLSearchParams(sortedParams).toString()}` : "";
+  return `${host}${port}${pathname}${search}${parsed.hash}`;
+}
+
 function normalizeLinkUrl(raw) {
   if (typeof raw !== "string") {
     return { ok: false, error: "URL is required" };
@@ -1018,6 +1042,7 @@ function normalizeLinkUrl(raw) {
   if (!parsed.hostname) {
     return { ok: false, error: "URL must include a hostname" };
   }
+  stripTrackingParams(parsed);
   if (parsed.href.length > LINK_LIMITS.url) {
     return { ok: false, error: `URL exceeds ${LINK_LIMITS.url} characters` };
   }
@@ -1051,8 +1076,11 @@ function parseLinkId(raw) {
 function parseFeaturedFlag(raw, fallback = 0) {
   if (raw === undefined || raw === null) return { ok: true, value: fallback };
   if (typeof raw === "boolean") return { ok: true, value: raw ? 1 : 0 };
-  if (raw === 0 || raw === 1 || raw === "0" || raw === "1") {
-    return { ok: true, value: Number(raw) ? 1 : 0 };
+  if (raw === 0 || raw === 1) return { ok: true, value: raw };
+  if (typeof raw === "string") {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") return { ok: true, value: 1 };
+    if (normalized === "false" || normalized === "0") return { ok: true, value: 0 };
   }
   return { ok: false, error: "featured must be a boolean" };
 }
@@ -1158,6 +1186,21 @@ export class SiteLinks extends DurableObject {
     });
   }
 
+  hasDuplicateUrl(urlStr, excludeId = null) {
+    const targetKey = canonicalUrlKey(urlStr);
+    const rows = excludeId === null
+      ? this.ctx.storage.sql.exec("SELECT id, url FROM links").toArray()
+      : this.ctx.storage.sql.exec("SELECT id, url FROM links WHERE id != ?", excludeId).toArray();
+    for (const row of rows) {
+      try {
+        if (canonicalUrlKey(row.url) === targetKey) return true;
+      } catch {
+        if (row.url === urlStr) return true;
+      }
+    }
+    return false;
+  }
+
   listLinks(filter = {}) {
     const clauses = [];
     const params = [];
@@ -1165,19 +1208,34 @@ export class SiteLinks extends DurableObject {
     if (filter?.category !== undefined && filter?.category !== null && filter?.category !== "") {
       const cat = String(filter.category).trim().toLowerCase();
       if (!ALLOWED_LINK_CATEGORIES.has(cat)) {
-        return [];
+        throw new Error("category must be one of: systems, design, essays, tools");
       }
       clauses.push("category = ?");
       params.push(cat);
     }
 
-    if (filter?.featured === true || filter?.featured === 1 || filter?.featured === "1" || filter?.featured === "true") {
-      clauses.push("featured = 1");
+    if (filter?.featured !== undefined && filter?.featured !== null && filter?.featured !== "") {
+      const featuredRes = parseFeaturedFlag(filter.featured);
+      if (!featuredRes.ok) {
+        throw new Error(featuredRes.error);
+      }
+      clauses.push("featured = ?");
+      params.push(featuredRes.value);
+    }
+
+    let limitClause = "";
+    if (filter?.limit !== undefined && filter?.limit !== null && filter?.limit !== "") {
+      const limit = Number(filter.limit);
+      if (!Number.isInteger(limit) || limit <= 0) {
+        throw new Error("limit must be a positive integer");
+      }
+      limitClause = " LIMIT ?";
+      params.push(limit);
     }
 
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.ctx.storage.sql
-      .exec(`SELECT * FROM links ${where} ORDER BY position ASC, id DESC`, ...params)
+      .exec(`SELECT * FROM links ${where} ORDER BY position ASC, id DESC${limitClause}`, ...params)
       .toArray();
     return rows.map(serializeLinkRow);
   }
@@ -1240,10 +1298,7 @@ export class SiteLinks extends DurableObject {
       return { ok: false, status: 400, code: "INVALID_POSITION", error: posRes.error };
     }
 
-    const existing = this.ctx.storage.sql
-      .exec("SELECT id FROM links WHERE url = ?", urlRes.url)
-      .toArray();
-    if (existing.length) {
+    if (this.hasDuplicateUrl(urlRes.url)) {
       return { ok: false, status: 409, code: "DUPLICATE_URL", error: "A link with this URL already exists" };
     }
 
@@ -1379,13 +1434,8 @@ export class SiteLinks extends DurableObject {
       nextPosition = posRes.value;
     }
 
-    if (nextUrl !== current.url) {
-      const dup = this.ctx.storage.sql
-        .exec("SELECT id FROM links WHERE url = ? AND id != ?", nextUrl, id)
-        .toArray();
-      if (dup.length) {
-        return { ok: false, status: 409, code: "DUPLICATE_URL", error: "A link with this URL already exists" };
-      }
+    if (nextUrl !== current.url && this.hasDuplicateUrl(nextUrl, id)) {
+      return { ok: false, status: 409, code: "DUPLICATE_URL", error: "A link with this URL already exists" };
     }
 
     const now = Date.now();
