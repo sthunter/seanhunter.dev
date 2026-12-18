@@ -5,13 +5,31 @@
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": ".",
-    "run_worker_first": ["/_e", "/_stats", "/_stats/*"]
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/",
+      "/index.html",
+      "/links",
+      "/links/",
+      "/links/index.html",
+      "/_e",
+      "/_stats",
+      "/_stats/*",
+      "/_links",
+      "/_links/*",
+      "/_admin",
+      "/_admin/*"
+    ]
   },
   "durable_objects": {
     "bindings": [
       {
         "name": "SITE_ANALYTICS",
         "class_name": "SiteAnalytics"
+      },
+      {
+        "name": "SITE_LINKS",
+        "class_name": "SiteLinks"
       }
     ]
   },
@@ -19,6 +37,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["SiteAnalytics"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["SiteLinks"]
     }
   ],
   "send_email": [
@@ -36,6 +58,7 @@
     "RETENTION_DAYS": "90"
     // Set secrets via `npx wrangler secret put <NAME>`:
     //   STATS_TOKEN  — bearer token for GET /_stats and POST /_stats/digest
+    //   LINKS_TOKEN  — bearer token for /_links API and /_admin/links UI
     //   DIGEST_TO    — verified destination email address for daily digests
   },
   "observability": {

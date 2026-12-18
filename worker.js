@@ -6,11 +6,121 @@
 import { DurableObject } from "cloudflare:workers";
 
 const ALLOWED_TYPES = new Set(["view", "leave", "click", "note", "filter", "craft", "action"]);
+const ALLOWED_LINK_CATEGORIES = new Set(["systems", "design", "essays", "tools"]);
+const LINK_LIMITS = {
+  url: 2048,
+  title: 200,
+  author: 120,
+  domain: 120,
+  note: 600,
+};
 const COORDINATOR_DO_NAME = "__digest__";
 const MAX_BEACON_BYTES = 4096;
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_EVENTS = 60;
 const DAY_MS = 86_400_000;
+
+const INITIAL_LINKS = [
+  {
+    url: "https://jamespember.substack.com/p/software-and-beauty",
+    title: "Software and beauty",
+    author: "James Pember",
+    domain: "jamespember.substack.com",
+    category: "essays",
+    note: "A clear case for bringing real beauty and detail back to everyday software as an antidote to the sameness of the Age of Average.",
+    featured: false,
+  },
+  {
+    url: "https://www.infoq.com/presentations/Simple-Made-Easy/",
+    title: "Simple Made Easy",
+    author: "Rich Hickey",
+    domain: "infoq.com",
+    category: "systems",
+    note: "The sharpest distinction between what is familiar and easy versus what is genuinely unentangled.",
+    featured: true,
+  },
+  {
+    url: "https://worrydream.com/#!/InventingOnPrinciple",
+    title: "Inventing on Principle",
+    author: "Bret Victor",
+    domain: "worrydream.com",
+    category: "design",
+    note: "Still the highest bar for immediacy and direct feedback between creators and their tools.",
+    featured: true,
+  },
+  {
+    url: "https://www.incompleteideas.net/IncIdeas/BitterLesson.html",
+    title: "The Bitter Lesson",
+    author: "Rich Sutton",
+    domain: "incompleteideas.net",
+    category: "systems",
+    note: "Essential perspective when designing AI platforms that have to outlast the current generation of models.",
+    featured: true,
+  },
+  {
+    url: "https://craigmod.com/essays/fast_software/",
+    title: "Fast Software, the Best Software",
+    author: "Craig Mod",
+    domain: "craigmod.com",
+    category: "essays",
+    note: "Speed isn't a benchmark vanity metric—it changes how trustworthy software feels in the hand.",
+    featured: true,
+  },
+  {
+    url: "https://www.vitsoe.com/us/about/good-design",
+    title: "Ten Principles for Good Design",
+    author: "Dieter Rams",
+    domain: "vitsoe.com",
+    category: "design",
+    note: "“Less, but better.” Still the cleanest filter for deciding what to remove.",
+    featured: true,
+  },
+  {
+    url: "https://web.stanford.edu/~ouster/cgi-bin/sayings.php",
+    title: "Favorite Sayings",
+    author: "John Ousterhout",
+    domain: "stanford.edu",
+    category: "systems",
+    note: "A short, sharp collection of engineering aphorisms—starting with “a little bit of slope makes up for a lot of y-intercept.”",
+    featured: false,
+  },
+  {
+    url: "https://4humanities.org/2011/10/steve-jobs-on-the-humanities/",
+    title: "Steve Jobs on the Humanities",
+    author: "",
+    domain: "4humanities.org",
+    category: "essays",
+    note: "Technology alone is not enough—why the intersection of engineering and the humanities makes software sing.",
+    featured: false,
+  },
+  {
+    url: "https://www.edwardtufte.com/book/the-visual-display-of-quantitative-information/",
+    title: "The Visual Display of Quantitative Information",
+    author: "Edward Tufte",
+    domain: "edwardtufte.com",
+    category: "design",
+    note: "Respect the reader's intelligence, maximize signal, and cut everything ornamental.",
+    featured: false,
+  },
+  {
+    url: "https://en.wikipedia.org/wiki/The_Elements_of_Typographic_Style",
+    title: "The Elements of Typographic Style",
+    author: "Robert Bringhurst",
+    domain: "book",
+    category: "design",
+    note: "Typography exists to honor content. One of the finest books written about craft in any medium.",
+    featured: false,
+  },
+  {
+    url: "https://developer.mozilla.org/en-US/docs/Web",
+    title: "MDN Web Docs",
+    author: "",
+    domain: "developer.mozilla.org",
+    category: "tools",
+    note: "The native web platform goes remarkably far once you work with its grain.",
+    featured: false,
+  },
+];
 
 function utcDayString(date = new Date()) {
   return date.toISOString().slice(0, 10);
@@ -879,6 +989,555 @@ export class SiteAnalytics extends DurableObject {
 }
 
 /* ==========================================================================
+   SiteLinks Durable Object (SQLite-backed)
+   - One instance per site hostname (e.g. "seanhunter.dev")
+   - Stores curated links, auto-seeds once with the canonical catalog, and
+     exposes validated CRUD + transactional reorder RPCs.
+   ========================================================================== */
+
+const TRACKING_QUERY_PARAMS = new Set(["fbclid", "gclid", "mc_cid", "mc_eid"]);
+
+function stripTrackingParams(urlObj) {
+  for (const key of [...urlObj.searchParams.keys()]) {
+    const lower = key.toLowerCase();
+    if (lower.startsWith("utm_") || TRACKING_QUERY_PARAMS.has(lower)) {
+      urlObj.searchParams.delete(key);
+    }
+  }
+}
+
+function canonicalUrlKey(urlStr) {
+  const parsed = new URL(urlStr);
+  stripTrackingParams(parsed);
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  const port = parsed.port ? `:${parsed.port}` : "";
+  const pathname = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, "") : "/";
+  const sortedParams = [...parsed.searchParams.entries()].sort((a, b) =>
+    a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])
+  );
+  const search = sortedParams.length ? `?${new URLSearchParams(sortedParams).toString()}` : "";
+  return `${host}${port}${pathname}${search}${parsed.hash}`;
+}
+
+function normalizeLinkUrl(raw) {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "URL is required" };
+  }
+  const trimmed = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!trimmed) {
+    return { ok: false, error: "URL is required" };
+  }
+  if (trimmed.length > LINK_LIMITS.url) {
+    return { ok: false, error: `URL exceeds ${LINK_LIMITS.url} characters` };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "URL must be a valid absolute http(s) URL" };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: "URL must use http or https" };
+  }
+  if (!parsed.hostname) {
+    return { ok: false, error: "URL must include a hostname" };
+  }
+  stripTrackingParams(parsed);
+  if (parsed.href.length > LINK_LIMITS.url) {
+    return { ok: false, error: `URL exceeds ${LINK_LIMITS.url} characters` };
+  }
+  return { ok: true, url: parsed.href, domain: parsed.hostname.toLowerCase().replace(/^www\./, "") };
+}
+
+function cleanLinkField(raw, fieldName, maxLen, { required = false } = {}) {
+  if (raw === undefined || raw === null) {
+    if (required) return { ok: false, error: `${fieldName} is required` };
+    return { ok: true, value: "" };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, error: `${fieldName} must be a string` };
+  }
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (required && !cleaned) {
+    return { ok: false, error: `${fieldName} is required` };
+  }
+  if (cleaned.length > maxLen) {
+    return { ok: false, error: `${fieldName} exceeds ${maxLen} characters` };
+  }
+  return { ok: true, value: cleaned };
+}
+
+function parseLinkId(raw) {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) return null;
+  return n;
+}
+
+function parseFeaturedFlag(raw, fallback = 0) {
+  if (raw === undefined || raw === null) return { ok: true, value: fallback };
+  if (typeof raw === "boolean") return { ok: true, value: raw ? 1 : 0 };
+  if (raw === 0 || raw === 1) return { ok: true, value: raw };
+  if (typeof raw === "string") {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") return { ok: true, value: 1 };
+    if (normalized === "false" || normalized === "0") return { ok: true, value: 0 };
+  }
+  return { ok: false, error: "featured must be a boolean" };
+}
+
+function parseOptionalPosition(raw) {
+  if (raw === undefined || raw === null || raw === "") return { ok: true, provided: false, value: null };
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < -1_000_000 || n > 1_000_000) {
+    return { ok: false, error: "position must be an integer between -1000000 and 1000000" };
+  }
+  return { ok: true, provided: true, value: n };
+}
+
+function serializeLinkRow(row) {
+  return {
+    id: row.id,
+    url: row.url,
+    title: row.title,
+    author: row.author,
+    domain: row.domain,
+    category: row.category,
+    note: row.note,
+    featured: Boolean(row.featured),
+    position: row.position,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export class SiteLinks extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS links (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          url TEXT NOT NULL UNIQUE,
+          title TEXT NOT NULL,
+          author TEXT NOT NULL DEFAULT '',
+          domain TEXT NOT NULL,
+          category TEXT NOT NULL CHECK (category IN ('systems', 'design', 'essays', 'tools')),
+          note TEXT NOT NULL,
+          featured INTEGER NOT NULL DEFAULT 0 CHECK (featured IN (0, 1)),
+          position INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_links_position ON links(position ASC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_links_featured_position ON links(featured, position ASC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_links_category_position ON links(category, position ASC, id DESC);
+
+        CREATE TABLE IF NOT EXISTS meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `);
+
+      this.seedIfNeeded();
+    });
+  }
+
+  seedIfNeeded() {
+    const metaRows = this.ctx.storage.sql
+      .exec("SELECT value FROM meta WHERE key = 'seeded'")
+      .toArray();
+    if (metaRows.length && metaRows[0].value === "1") {
+      return;
+    }
+
+    this.ctx.storage.transactionSync(() => {
+      const check = this.ctx.storage.sql
+        .exec("SELECT value FROM meta WHERE key = 'seeded'")
+        .toArray();
+      if (check.length && check[0].value === "1") return;
+
+      const countRow = this.ctx.storage.sql.exec("SELECT COUNT(*) AS c FROM links").one();
+      if (Number(countRow?.c || 0) === 0) {
+        const now = Date.now();
+        for (let i = 0; i < INITIAL_LINKS.length; i += 1) {
+          const item = INITIAL_LINKS[i];
+          const normalized = normalizeLinkUrl(item.url);
+          const url = normalized.ok ? normalized.url : item.url;
+          const domain = item.domain || (normalized.ok ? normalized.domain : "");
+          this.ctx.storage.sql.exec(
+            `INSERT INTO links (url, title, author, domain, category, note, featured, position, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            url,
+            item.title,
+            item.author || "",
+            domain,
+            item.category,
+            item.note,
+            item.featured ? 1 : 0,
+            (i + 1) * 10,
+            now,
+            now
+          );
+        }
+      }
+
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('seeded', '1')");
+    });
+  }
+
+  hasDuplicateUrl(urlStr, excludeId = null) {
+    const targetKey = canonicalUrlKey(urlStr);
+    const rows = excludeId === null
+      ? this.ctx.storage.sql.exec("SELECT id, url FROM links").toArray()
+      : this.ctx.storage.sql.exec("SELECT id, url FROM links WHERE id != ?", excludeId).toArray();
+    for (const row of rows) {
+      try {
+        if (canonicalUrlKey(row.url) === targetKey) return true;
+      } catch {
+        if (row.url === urlStr) return true;
+      }
+    }
+    return false;
+  }
+
+  listLinks(filter = {}) {
+    const clauses = [];
+    const params = [];
+
+    if (filter?.category !== undefined && filter?.category !== null && filter?.category !== "") {
+      const cat = String(filter.category).trim().toLowerCase();
+      if (!ALLOWED_LINK_CATEGORIES.has(cat)) {
+        throw new Error("category must be one of: systems, design, essays, tools");
+      }
+      clauses.push("category = ?");
+      params.push(cat);
+    }
+
+    if (filter?.featured !== undefined && filter?.featured !== null && filter?.featured !== "") {
+      const featuredRes = parseFeaturedFlag(filter.featured);
+      if (!featuredRes.ok) {
+        throw new Error(featuredRes.error);
+      }
+      clauses.push("featured = ?");
+      params.push(featuredRes.value);
+    }
+
+    let limitClause = "";
+    if (filter?.limit !== undefined && filter?.limit !== null && filter?.limit !== "") {
+      const limit = Number(filter.limit);
+      if (!Number.isInteger(limit) || limit <= 0) {
+        throw new Error("limit must be a positive integer");
+      }
+      limitClause = " LIMIT ?";
+      params.push(limit);
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.ctx.storage.sql
+      .exec(`SELECT * FROM links ${where} ORDER BY position ASC, id DESC${limitClause}`, ...params)
+      .toArray();
+    return rows.map(serializeLinkRow);
+  }
+
+  getLink(rawId) {
+    const id = parseLinkId(rawId);
+    if (!id) return null;
+    const rows = this.ctx.storage.sql.exec("SELECT * FROM links WHERE id = ?", id).toArray();
+    return rows.length ? serializeLinkRow(rows[0]) : null;
+  }
+
+  createLink(input) {
+    if (!input || typeof input !== "object") {
+      return { ok: false, status: 400, code: "INVALID_BODY", error: "Request body must be a JSON object" };
+    }
+
+    const urlRes = normalizeLinkUrl(input.url);
+    if (!urlRes.ok) {
+      return { ok: false, status: 400, code: "INVALID_URL", error: urlRes.error };
+    }
+
+    const titleRes = cleanLinkField(input.title, "title", LINK_LIMITS.title, { required: true });
+    if (!titleRes.ok) {
+      return { ok: false, status: 400, code: "INVALID_TITLE", error: titleRes.error };
+    }
+
+    const authorRes = cleanLinkField(input.author, "author", LINK_LIMITS.author);
+    if (!authorRes.ok) {
+      return { ok: false, status: 400, code: "INVALID_AUTHOR", error: authorRes.error };
+    }
+
+    const domainRes = cleanLinkField(input.domain, "domain", LINK_LIMITS.domain);
+    if (!domainRes.ok) {
+      return { ok: false, status: 400, code: "INVALID_DOMAIN", error: domainRes.error };
+    }
+    const domain = domainRes.value || urlRes.domain;
+
+    const category = typeof input.category === "string" ? input.category.trim().toLowerCase() : "";
+    if (!ALLOWED_LINK_CATEGORIES.has(category)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_CATEGORY",
+        error: "category must be one of: systems, design, essays, tools",
+      };
+    }
+
+    const noteRes = cleanLinkField(input.note, "note", LINK_LIMITS.note, { required: true });
+    if (!noteRes.ok) {
+      return { ok: false, status: 400, code: "INVALID_NOTE", error: noteRes.error };
+    }
+
+    const featuredRes = parseFeaturedFlag(input.featured, 0);
+    if (!featuredRes.ok) {
+      return { ok: false, status: 400, code: "INVALID_FEATURED", error: featuredRes.error };
+    }
+
+    const posRes = parseOptionalPosition(input.position);
+    if (!posRes.ok) {
+      return { ok: false, status: 400, code: "INVALID_POSITION", error: posRes.error };
+    }
+
+    if (this.hasDuplicateUrl(urlRes.url)) {
+      return { ok: false, status: 409, code: "DUPLICATE_URL", error: "A link with this URL already exists" };
+    }
+
+    let position = posRes.value;
+    if (!posRes.provided) {
+      const minRow = this.ctx.storage.sql.exec("SELECT MIN(position) AS min_pos FROM links").one();
+      position = minRow?.min_pos === null || minRow?.min_pos === undefined ? 10 : Number(minRow.min_pos) - 10;
+    }
+
+    const now = Date.now();
+    try {
+      const row = this.ctx.storage.sql
+        .exec(
+          `INSERT INTO links (url, title, author, domain, category, note, featured, position, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           RETURNING *`,
+          urlRes.url,
+          titleRes.value,
+          authorRes.value,
+          domain,
+          category,
+          noteRes.value,
+          featuredRes.value,
+          position,
+          now,
+          now
+        )
+        .one();
+      return { ok: true, link: serializeLinkRow(row) };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("UNIQUE")) {
+        return { ok: false, status: 409, code: "DUPLICATE_URL", error: "A link with this URL already exists" };
+      }
+      throw err;
+    }
+  }
+
+  updateLink(rawId, patch) {
+    const id = parseLinkId(rawId);
+    if (!id) {
+      return { ok: false, status: 400, code: "INVALID_ID", error: "Link id must be a positive integer" };
+    }
+    if (!patch || typeof patch !== "object") {
+      return { ok: false, status: 400, code: "INVALID_BODY", error: "Request body must be a JSON object" };
+    }
+
+    const rows = this.ctx.storage.sql.exec("SELECT * FROM links WHERE id = ?", id).toArray();
+    if (!rows.length) {
+      return { ok: false, status: 404, code: "NOT_FOUND", error: "Link not found" };
+    }
+    const current = rows[0];
+    const oldDerivedDomain = normalizeLinkUrl(current.url).domain || "";
+
+    let nextUrl = current.url;
+    let newDerivedDomain = oldDerivedDomain;
+    if (Object.prototype.hasOwnProperty.call(patch, "url")) {
+      const urlRes = normalizeLinkUrl(patch.url);
+      if (!urlRes.ok) {
+        return { ok: false, status: 400, code: "INVALID_URL", error: urlRes.error };
+      }
+      nextUrl = urlRes.url;
+      newDerivedDomain = urlRes.domain;
+    }
+
+    let nextTitle = current.title;
+    if (Object.prototype.hasOwnProperty.call(patch, "title")) {
+      const titleRes = cleanLinkField(patch.title, "title", LINK_LIMITS.title, { required: true });
+      if (!titleRes.ok) {
+        return { ok: false, status: 400, code: "INVALID_TITLE", error: titleRes.error };
+      }
+      nextTitle = titleRes.value;
+    }
+
+    let nextAuthor = current.author;
+    if (Object.prototype.hasOwnProperty.call(patch, "author")) {
+      const authorRes = cleanLinkField(patch.author, "author", LINK_LIMITS.author);
+      if (!authorRes.ok) {
+        return { ok: false, status: 400, code: "INVALID_AUTHOR", error: authorRes.error };
+      }
+      nextAuthor = authorRes.value;
+    }
+
+    let nextDomain = current.domain;
+    if (Object.prototype.hasOwnProperty.call(patch, "domain")) {
+      const domainRes = cleanLinkField(patch.domain, "domain", LINK_LIMITS.domain);
+      if (!domainRes.ok) {
+        return { ok: false, status: 400, code: "INVALID_DOMAIN", error: domainRes.error };
+      }
+      nextDomain = domainRes.value || newDerivedDomain;
+    } else if (nextUrl !== current.url && current.domain === oldDerivedDomain) {
+      nextDomain = newDerivedDomain;
+    }
+
+    let nextCategory = current.category;
+    if (Object.prototype.hasOwnProperty.call(patch, "category")) {
+      const cat = typeof patch.category === "string" ? patch.category.trim().toLowerCase() : "";
+      if (!ALLOWED_LINK_CATEGORIES.has(cat)) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_CATEGORY",
+          error: "category must be one of: systems, design, essays, tools",
+        };
+      }
+      nextCategory = cat;
+    }
+
+    let nextNote = current.note;
+    if (Object.prototype.hasOwnProperty.call(patch, "note")) {
+      const noteRes = cleanLinkField(patch.note, "note", LINK_LIMITS.note, { required: true });
+      if (!noteRes.ok) {
+        return { ok: false, status: 400, code: "INVALID_NOTE", error: noteRes.error };
+      }
+      nextNote = noteRes.value;
+    }
+
+    let nextFeatured = current.featured;
+    if (Object.prototype.hasOwnProperty.call(patch, "featured")) {
+      const featuredRes = parseFeaturedFlag(patch.featured, current.featured);
+      if (!featuredRes.ok) {
+        return { ok: false, status: 400, code: "INVALID_FEATURED", error: featuredRes.error };
+      }
+      nextFeatured = featuredRes.value;
+    }
+
+    let nextPosition = current.position;
+    if (Object.prototype.hasOwnProperty.call(patch, "position")) {
+      const posRes = parseOptionalPosition(patch.position);
+      if (!posRes.ok || !posRes.provided) {
+        return { ok: false, status: 400, code: "INVALID_POSITION", error: posRes.error || "position must be an integer" };
+      }
+      nextPosition = posRes.value;
+    }
+
+    if (nextUrl !== current.url && this.hasDuplicateUrl(nextUrl, id)) {
+      return { ok: false, status: 409, code: "DUPLICATE_URL", error: "A link with this URL already exists" };
+    }
+
+    const now = Date.now();
+    try {
+      const updated = this.ctx.storage.sql
+        .exec(
+          `UPDATE links
+           SET url = ?, title = ?, author = ?, domain = ?, category = ?, note = ?, featured = ?, position = ?, updated_at = ?
+           WHERE id = ?
+           RETURNING *`,
+          nextUrl,
+          nextTitle,
+          nextAuthor,
+          nextDomain,
+          nextCategory,
+          nextNote,
+          nextFeatured,
+          nextPosition,
+          now,
+          id
+        )
+        .one();
+      return { ok: true, link: serializeLinkRow(updated) };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("UNIQUE")) {
+        return { ok: false, status: 409, code: "DUPLICATE_URL", error: "A link with this URL already exists" };
+      }
+      throw err;
+    }
+  }
+
+  deleteLink(rawId) {
+    const id = parseLinkId(rawId);
+    if (!id) {
+      return { ok: false, status: 400, code: "INVALID_ID", error: "Link id must be a positive integer" };
+    }
+    const deleted = this.ctx.storage.sql
+      .exec("DELETE FROM links WHERE id = ? RETURNING id", id)
+      .toArray();
+    if (!deleted.length) {
+      return { ok: false, status: 404, code: "NOT_FOUND", error: "Link not found" };
+    }
+    return { ok: true, id };
+  }
+
+  reorderLinks(rawIds) {
+    if (!Array.isArray(rawIds) || !rawIds.length) {
+      return { ok: false, status: 400, code: "INVALID_IDS", error: "ids must be a non-empty array of link IDs" };
+    }
+
+    const parsedIds = [];
+    const seen = new Set();
+    for (const raw of rawIds) {
+      const id = parseLinkId(raw);
+      if (!id) {
+        return { ok: false, status: 400, code: "INVALID_IDS", error: "All ids must be positive integers" };
+      }
+      if (seen.has(id)) {
+        return { ok: false, status: 400, code: "INVALID_IDS", error: `Duplicate link id: ${id}` };
+      }
+      seen.add(id);
+      parsedIds.push(id);
+    }
+
+    return this.ctx.storage.transactionSync(() => {
+      const existingRows = this.ctx.storage.sql
+        .exec("SELECT id, position FROM links ORDER BY position ASC, id DESC")
+        .toArray();
+      const existingPos = new Map(existingRows.map((r) => [r.id, r.position]));
+
+      for (const id of parsedIds) {
+        if (!existingPos.has(id)) {
+          return { ok: false, status: 400, code: "INVALID_IDS", error: `Unknown link id: ${id}` };
+        }
+      }
+
+      const finalOrder = [
+        ...parsedIds,
+        ...existingRows.map((r) => r.id).filter((id) => !seen.has(id)),
+      ];
+
+      const now = Date.now();
+      for (let i = 0; i < finalOrder.length; i += 1) {
+        const id = finalOrder[i];
+        const nextPos = (i + 1) * 10;
+        if (existingPos.get(id) !== nextPos) {
+          this.ctx.storage.sql.exec(
+            "UPDATE links SET position = ?, updated_at = ? WHERE id = ?",
+            nextPos,
+            now,
+            id
+          );
+        }
+      }
+
+      return { ok: true, links: this.listLinks() };
+    });
+  }
+}
+
+/* ==========================================================================
    Worker Entrypoint
    ========================================================================== */
 
@@ -1024,6 +1683,10 @@ export default {
         }
 
         return new Response(null, { status: 405 });
+      }
+
+      if (!url.pathname.startsWith("/_") && env.ASSETS) {
+        return env.ASSETS.fetch(request);
       }
 
       return new Response("Not Found", { status: 404 });
