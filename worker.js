@@ -2357,6 +2357,1484 @@ async function handleLinkPageRequest(request, url, env, mode) {
 }
 
 /* ==========================================================================
+   Mobile Links Admin UI (GET /_admin, GET /_admin/links)
+   ========================================================================== */
+
+const ADMIN_RESPONSE_HEADERS = {
+  "cache-control": "no-store",
+  "x-robots-tag": "noindex, nofollow",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+};
+
+function renderAdminLinksHtml() {
+  return String.raw`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Links Admin — Sean Hunter</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%233352ff'/%3E%3Cstop offset='1' stop-color='%236b3fff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='12' cy='12' r='7' fill='url(%23g)'/%3E%3C/svg%3E">
+  <script>
+    try {
+      const s = localStorage.getItem("scheme");
+      if (s === "light" || s === "dark") {
+        document.documentElement.dataset.scheme = s;
+        document.documentElement.style.colorScheme = s;
+      }
+    } catch {}
+  </script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    :root {
+      color-scheme: light dark;
+      --bg:            light-dark(oklch(98.9% 0.003 255), oklch(12.2% 0.011 264));
+      --surface:       light-dark(oklch(96.6% 0.006 256), oklch(16.2% 0.014 264));
+      --surface-hover: light-dark(oklch(95.2% 0.012 260), oklch(19.2% 0.018 265));
+      --elevated:      light-dark(oklch(99.7% 0.002 255), oklch(15.2% 0.013 264));
+      --ink:           light-dark(oklch(15.2% 0.014 262), oklch(95.8% 0.006 256));
+      --ink-2:         light-dark(oklch(40.5% 0.018 260), oklch(72.0% 0.016 258));
+      --muted:         light-dark(oklch(53.0% 0.016 258), oklch(57.5% 0.016 258));
+      --accent:        light-dark(oklch(48.5% 0.225 266), oklch(68.5% 0.185 268));
+      --accent-2:      light-dark(oklch(47.0% 0.230 284), oklch(67.5% 0.195 286));
+      --accent-soft:   color-mix(in oklch, var(--accent) 10%, transparent);
+      --accent-grad:   linear-gradient(135deg, var(--accent), var(--accent-2));
+      --btn-grad:      linear-gradient(135deg, light-dark(oklch(48.5% 0.225 266), oklch(52.5% 0.205 266)), light-dark(oklch(47.0% 0.230 284), oklch(51.0% 0.210 284)));
+      --danger:        light-dark(oklch(51% 0.20 24), oklch(69% 0.18 24));
+      --danger-soft:   color-mix(in oklch, var(--danger) 10%, transparent);
+      --ok:            light-dark(oklch(45% 0.15 155), oklch(70% 0.14 155));
+      --ok-soft:       color-mix(in oklch, var(--ok) 11%, transparent);
+      --rule:          light-dark(oklch(18% 0.02 262 / 0.085), oklch(88% 0.02 260 / 0.09));
+      --rule-strong:   light-dark(oklch(18% 0.02 262 / 0.18),  oklch(88% 0.02 260 / 0.20));
+      --zenith:        light-dark(
+                         radial-gradient(62% 38% at 50% -6%, oklch(56% 0.20 268 / 0.075), oklch(54% 0.20 286 / 0.025) 45%, transparent 78%),
+                         radial-gradient(64% 40% at 50% -8%, oklch(62% 0.21 268 / 0.15),  oklch(58% 0.20 286 / 0.06) 45%, transparent 76%)
+                       );
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --measure: 44rem;
+      --gutter: clamp(1rem, 4vw, 2rem);
+      --radius: 0.55rem;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    :root[data-scheme="light"] { color-scheme: light; }
+    :root[data-scheme="dark"]  { color-scheme: dark; }
+
+    [hidden] { display: none !important; }
+
+    html {
+      background-color: var(--bg);
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background-color: var(--bg);
+      background-image: var(--zenith);
+      background-repeat: no-repeat;
+      color: var(--ink);
+      font: 400 0.97rem / 1.6 var(--font-sans);
+      letter-spacing: -0.011em;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+    }
+
+    h1, h2, h3, p, ol { margin: 0; }
+    ol { padding: 0; list-style: none; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: calc(var(--measure) + var(--gutter) * 2);
+      margin-inline: auto;
+      padding-inline: var(--gutter);
+    }
+
+    .site-header {
+      padding-block: clamp(1rem, 3vw, 1.75rem) 0.75rem;
+    }
+
+    .header-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 0.75rem;
+    }
+
+    .wordmark-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      min-height: 44px;
+    }
+
+    .wordmark {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      min-height: 44px;
+      font-size: 0.94rem;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .wordmark-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-grad);
+      box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 14%, transparent);
+      flex-shrink: 0;
+    }
+
+    .badge-mono {
+      font: 400 0.7rem / 1 var(--font-mono);
+      color: var(--muted);
+      padding: 0.28rem 0.5rem;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      margin-left: auto;
+    }
+
+    .nav-link, .icon-btn, .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      min-height: 44px;
+      padding: 0 0.85rem;
+      border-radius: var(--radius);
+      border: 1px solid transparent;
+      font-size: 0.86rem;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      text-decoration: none;
+      cursor: pointer;
+      white-space: nowrap;
+      touch-action: manipulation;
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease, transform 0.12s var(--ease);
+    }
+
+    .nav-link {
+      color: var(--ink-2);
+      background: transparent;
+      border-color: var(--rule);
+    }
+
+    .nav-link:hover {
+      color: var(--accent);
+      border-color: var(--rule-strong);
+      background: var(--surface);
+    }
+
+    .icon-btn {
+      min-width: 44px;
+      padding: 0;
+      background: transparent;
+      border-color: var(--rule);
+      color: var(--muted);
+      border-radius: 999px;
+    }
+
+    .icon-btn:hover {
+      color: var(--ink);
+      background: var(--surface);
+      border-color: var(--rule-strong);
+    }
+
+    .icon-btn svg {
+      width: 1rem;
+      height: 1rem;
+    }
+
+    main {
+      flex: 1;
+      padding-block: 1rem 4rem;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.55rem;
+      font: 400 0.72rem / 1 var(--font-mono);
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .eyebrow-accent {
+      width: 1.05rem;
+      height: 1.5px;
+      border-radius: 1px;
+      background: var(--accent-grad);
+    }
+
+    .page-title {
+      font-size: clamp(1.4rem, 1.2rem + 0.9vw, 1.85rem);
+      font-weight: 500;
+      line-height: 1.2;
+      letter-spacing: -0.03em;
+    }
+
+    .lead {
+      margin-top: 0.5rem;
+      font-size: 0.92rem;
+      color: var(--ink-2);
+      max-width: 52ch;
+    }
+
+    .panel {
+      margin-top: 1.25rem;
+      padding: clamp(1rem, 3vw, 1.35rem);
+      background: var(--elevated);
+      border: 1px solid var(--rule);
+      border-radius: calc(var(--radius) + 0.2rem);
+    }
+
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      margin-bottom: 1rem;
+    }
+
+    .panel-title {
+      font-size: 1rem;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+    }
+
+    .stack {
+      display: grid;
+      gap: 0.9rem;
+    }
+
+    .field-row {
+      display: grid;
+      gap: 0.9rem;
+    }
+
+    @media (min-width: 34rem) {
+      .field-row-2 {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .field {
+      display: grid;
+      gap: 0.35rem;
+      min-width: 0;
+    }
+
+    .field-label-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    label, .field-label {
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--ink-2);
+    }
+
+    .mono-hint {
+      font: 400 0.7rem / 1.2 var(--font-mono);
+      color: var(--muted);
+    }
+
+    .input, select, textarea {
+      width: 100%;
+      min-width: 0;
+      min-height: 44px;
+      padding: 0.6rem 0.78rem;
+      font-size: 1rem;
+      line-height: 1.4;
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--rule-strong);
+      border-radius: var(--radius);
+      transition: border-color 0.16s ease, background-color 0.16s ease;
+    }
+
+    textarea {
+      min-height: 5.5rem;
+      resize: vertical;
+    }
+
+    .input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      background: var(--elevated);
+    }
+
+    .input-action-row {
+      display: flex;
+      gap: 0.5rem;
+      align-items: stretch;
+    }
+
+    .input-action-row .input {
+      flex: 1 1 auto;
+    }
+
+    .check-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      min-height: 44px;
+      padding: 0.35rem 0.75rem;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius);
+      cursor: pointer;
+      user-select: none;
+      color: var(--ink);
+      font-size: 0.9rem;
+      font-weight: 450;
+    }
+
+    .check-field input[type="checkbox"] {
+      width: 1.15rem;
+      height: 1.15rem;
+      accent-color: var(--accent);
+      margin: 0;
+      flex-shrink: 0;
+    }
+
+    .btn-primary {
+      background: var(--btn-grad);
+      color: #fff;
+      border-color: transparent;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.06);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--rule-strong);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--ink-2);
+      border-color: var(--rule);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--rule-strong);
+    }
+
+    .btn-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: color-mix(in oklch, var(--danger) 35%, transparent);
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: color-mix(in oklch, var(--danger) 18%, transparent);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    .form-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.55rem;
+    }
+
+    .status {
+      padding: 0.65rem 0.85rem;
+      border-radius: var(--radius);
+      font-size: 0.86rem;
+      line-height: 1.45;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+      color: var(--ink-2);
+    }
+
+    .status-ok {
+      background: var(--ok-soft);
+      border-color: color-mix(in oklch, var(--ok) 32%, transparent);
+      color: var(--ink);
+    }
+
+    .status-error {
+      background: var(--danger-soft);
+      border-color: color-mix(in oklch, var(--danger) 34%, transparent);
+      color: var(--danger);
+    }
+
+    /* List section */
+    .list-section {
+      margin-top: 2rem;
+    }
+
+    .section-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem 1rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .section-title-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-top: 0.9rem;
+    }
+
+    .filter-btn {
+      min-height: 44px;
+      padding: 0 0.85rem;
+      border-radius: 999px;
+      border: 1px solid var(--rule);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+
+    .filter-btn:hover {
+      color: var(--ink);
+      border-color: var(--rule-strong);
+    }
+
+    .filter-btn[aria-pressed="true"] {
+      background: var(--elevated);
+      color: var(--ink);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px color-mix(in oklch, var(--accent) 25%, transparent);
+    }
+
+    .list-status-wrap {
+      margin-top: 0.85rem;
+    }
+
+    .admin-list {
+      margin-top: 0.6rem;
+      display: grid;
+    }
+
+    .admin-item {
+      padding: 1rem 0;
+      border-bottom: 1px solid var(--rule);
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    .admin-item.is-editing {
+      padding-inline: 0.85rem;
+      margin-inline: -0.85rem;
+      border-radius: var(--radius);
+      background: var(--accent-soft);
+      border-bottom-color: transparent;
+    }
+
+    .item-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.25rem 0.9rem;
+    }
+
+    .item-title-link {
+      display: inline-flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 0.25rem;
+      min-height: 44px;
+      padding-block: 0.45rem;
+      font-size: 0.98rem;
+      font-weight: 500;
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .item-title-link:hover {
+      color: var(--accent);
+    }
+
+    .item-author {
+      font-weight: 400;
+      color: var(--muted);
+    }
+
+    .item-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem 0.6rem;
+      font: 400 0.72rem / 1.4 var(--font-mono);
+      color: var(--muted);
+    }
+
+    .cat-pill {
+      padding: 0.14rem 0.48rem;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      color: var(--ink-2);
+    }
+
+    .item-note {
+      font-size: 0.88rem;
+      line-height: 1.5;
+      color: var(--ink-2);
+    }
+
+    .item-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      margin-top: 0.25rem;
+    }
+
+    .item-actions .btn {
+      font-size: 0.8rem;
+      padding: 0 0.75rem;
+    }
+
+    .btn-order {
+      min-width: 44px;
+      padding: 0 !important;
+      font-family: var(--font-mono);
+    }
+
+    .btn-feature[aria-pressed="true"] {
+      background: var(--accent-soft);
+      border-color: color-mix(in oklch, var(--accent) 45%, transparent);
+      color: var(--accent);
+    }
+
+    .spacer {
+      flex: 1 1 auto;
+    }
+
+    .empty-state {
+      padding: 2rem 0.5rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    @media (max-width: 28rem) {
+      .input-action-row {
+        flex-direction: column;
+      }
+
+      .form-actions .btn {
+        flex: 1 1 auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <div class="wordmark-group">
+        <a class="wordmark" href="/">
+          <span class="wordmark-dot" aria-hidden="true"></span>
+          <span>Sean Hunter</span>
+        </a>
+        <span class="badge-mono">links admin</span>
+      </div>
+
+      <div class="header-actions">
+        <a class="nav-link" href="/links/">View /links/ ↗</a>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle appearance" title="Toggle appearance">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.5"/>
+            <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+        <button id="signout-btn" class="btn btn-ghost" type="button" hidden>Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <section id="auth-gate" aria-labelledby="auth-title">
+        <p class="eyebrow">
+          <span class="eyebrow-accent" aria-hidden="true"></span>
+          <span>Private</span>
+        </p>
+        <h1 id="auth-title" class="page-title">Manage links</h1>
+        <p class="lead">Enter your bearer token to unlock adding, editing, and reordering curated links.</p>
+
+        <form id="auth-form" class="panel stack" novalidate>
+          <div class="field">
+            <label for="token-input">LINKS_TOKEN</label>
+            <input
+              id="token-input"
+              class="input"
+              type="password"
+              autocomplete="current-password"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="Paste token"
+              required
+            >
+          </div>
+          <div class="form-actions">
+            <button id="unlock-btn" class="btn btn-primary" type="submit">Unlock</button>
+          </div>
+          <p id="auth-status" class="status" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <div id="workspace" hidden>
+        <section id="form-section" class="panel" aria-labelledby="form-heading">
+          <div class="panel-head">
+            <h1 id="form-heading" class="panel-title">Add link</h1>
+            <button id="cancel-edit-btn" class="btn btn-ghost" type="button" hidden>Cancel edit</button>
+          </div>
+
+          <form id="link-form" class="stack" novalidate>
+            <div class="field">
+              <label for="link-url">URL</label>
+              <div class="input-action-row">
+                <input
+                  id="link-url"
+                  class="input"
+                  name="url"
+                  type="url"
+                  inputmode="url"
+                  placeholder="https://example.com/essay"
+                  maxlength="2048"
+                  required
+                >
+                <button id="autofill-btn" class="btn btn-secondary" type="button">Autofill</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="link-title">Title</label>
+              <input
+                id="link-title"
+                class="input"
+                name="title"
+                type="text"
+                placeholder="Title"
+                maxlength="200"
+                required
+              >
+            </div>
+
+            <div class="field-row field-row-2">
+              <div class="field">
+                <label for="link-author">Author <span class="mono-hint">(optional)</span></label>
+                <input
+                  id="link-author"
+                  class="input"
+                  name="author"
+                  type="text"
+                  placeholder="Author name"
+                  maxlength="120"
+                >
+              </div>
+
+              <div class="field">
+                <label for="link-domain">Domain</label>
+                <input
+                  id="link-domain"
+                  class="input"
+                  name="domain"
+                  type="text"
+                  placeholder="Auto-filled (or e.g. book)"
+                  maxlength="120"
+                >
+              </div>
+            </div>
+
+            <div class="field-row field-row-2">
+              <div class="field">
+                <label for="link-category">Category</label>
+                <select id="link-category" name="category" required>
+                  <option value="systems">Systems</option>
+                  <option value="design">Design</option>
+                  <option value="essays">Essays</option>
+                  <option value="tools">Tools</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <span class="field-label">Home page</span>
+                <label class="check-field" for="link-featured">
+                  <input id="link-featured" name="featured" type="checkbox">
+                  <span>Featured on /</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="field-label-row">
+                <label for="link-note">Note</label>
+                <span id="note-count" class="mono-hint">0 / 600</span>
+              </div>
+              <textarea
+                id="link-note"
+                name="note"
+                rows="3"
+                placeholder="One concise sentence on why it belongs here."
+                maxlength="600"
+                required
+              ></textarea>
+            </div>
+
+            <div class="form-actions">
+              <button id="submit-link-btn" class="btn btn-primary" type="submit">Add link</button>
+            </div>
+
+            <p id="form-status" class="status" role="status" aria-live="polite" hidden></p>
+          </form>
+        </section>
+
+        <section class="list-section" aria-labelledby="list-heading">
+          <div class="section-bar">
+            <div class="section-title-wrap">
+              <h2 id="list-heading" class="panel-title">Curated links</h2>
+              <span id="links-summary" class="mono-hint"></span>
+            </div>
+            <a class="nav-link" href="/links/">Open /links/ ↗</a>
+          </div>
+
+          <div id="filter-bar" class="filter-bar" role="group" aria-label="Filter links by category">
+            <button class="filter-btn" type="button" data-filter="all" aria-pressed="true">All</button>
+            <button class="filter-btn" type="button" data-filter="systems" aria-pressed="false">Systems</button>
+            <button class="filter-btn" type="button" data-filter="design" aria-pressed="false">Design</button>
+            <button class="filter-btn" type="button" data-filter="essays" aria-pressed="false">Essays</button>
+            <button class="filter-btn" type="button" data-filter="tools" aria-pressed="false">Tools</button>
+          </div>
+
+          <div class="list-status-wrap">
+            <p id="list-status" class="status" role="status" aria-live="polite" hidden></p>
+          </div>
+
+          <ol id="admin-links-list" class="admin-list"></ol>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      const TOKEN_KEY = "seanhunter_links_token";
+      const CATEGORIES = ["systems", "design", "essays", "tools"];
+
+      const state = {
+        token: "",
+        links: [],
+        filter: "all",
+        editingId: null,
+        confirmDeleteId: null,
+        domainManuallyEdited: false,
+        reordering: false,
+      };
+
+      const el = {
+        authGate: document.getElementById("auth-gate"),
+        authForm: document.getElementById("auth-form"),
+        tokenInput: document.getElementById("token-input"),
+        unlockBtn: document.getElementById("unlock-btn"),
+        authStatus: document.getElementById("auth-status"),
+        workspace: document.getElementById("workspace"),
+        signoutBtn: document.getElementById("signout-btn"),
+        themeToggle: document.getElementById("theme-toggle"),
+        formSection: document.getElementById("form-section"),
+        formHeading: document.getElementById("form-heading"),
+        cancelEditBtn: document.getElementById("cancel-edit-btn"),
+        linkForm: document.getElementById("link-form"),
+        urlInput: document.getElementById("link-url"),
+        autofillBtn: document.getElementById("autofill-btn"),
+        titleInput: document.getElementById("link-title"),
+        authorInput: document.getElementById("link-author"),
+        domainInput: document.getElementById("link-domain"),
+        categorySelect: document.getElementById("link-category"),
+        featuredInput: document.getElementById("link-featured"),
+        noteInput: document.getElementById("link-note"),
+        noteCount: document.getElementById("note-count"),
+        submitLinkBtn: document.getElementById("submit-link-btn"),
+        formStatus: document.getElementById("form-status"),
+        linksSummary: document.getElementById("links-summary"),
+        filterBar: document.getElementById("filter-bar"),
+        listStatus: document.getElementById("list-status"),
+        list: document.getElementById("admin-links-list"),
+      };
+
+      function readStoredToken() {
+        try {
+          return localStorage.getItem(TOKEN_KEY) || "";
+        } catch {
+          return "";
+        }
+      }
+
+      function writeStoredToken(token) {
+        try {
+          if (token) {
+            localStorage.setItem(TOKEN_KEY, token);
+          } else {
+            localStorage.removeItem(TOKEN_KEY);
+          }
+        } catch {}
+      }
+
+      function setStatus(node, text, kind = "info") {
+        if (!text) {
+          node.hidden = true;
+          node.textContent = "";
+          node.className = "status";
+          return;
+        }
+        node.textContent = text;
+        node.className = kind === "error"
+          ? "status status-error"
+          : kind === "ok"
+            ? "status status-ok"
+            : "status";
+        node.hidden = false;
+      }
+
+      function apiPath(path) {
+        const site = new URLSearchParams(window.location.search).get("site");
+        if (!site) return path;
+        const sep = path.includes("?") ? "&" : "?";
+        return path + sep + "site=" + encodeURIComponent(site);
+      }
+
+      async function apiFetch(path, options = {}, overrideToken = null) {
+        const bearer = overrideToken !== null ? overrideToken : state.token;
+        const headers = new Headers(options.headers || {});
+        headers.set("authorization", "Bearer " + bearer);
+        if (options.body && !headers.has("content-type")) {
+          headers.set("content-type", "application/json");
+        }
+
+        const res = await fetch(apiPath(path), { ...options, headers });
+        let data = null;
+        try {
+          data = await res.json();
+        } catch {}
+
+        if (res.status === 401) {
+          if (overrideToken === null) {
+            lockSession("Session locked: token is invalid or expired.", "error");
+          }
+          const err = new Error((data && data.error) || "Invalid token");
+          err.status = 401;
+          err.isAuth = true;
+          throw err;
+        }
+
+        if (!res.ok) {
+          const err = new Error((data && data.error) || ("Request failed (" + res.status + ")"));
+          err.status = res.status;
+          throw err;
+        }
+
+        return data;
+      }
+
+      function deriveDomain(rawUrl) {
+        try {
+          const parsed = new URL(String(rawUrl || "").trim());
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+          return parsed.hostname.toLowerCase().replace(/^www\./, "");
+        } catch {
+          return "";
+        }
+      }
+
+      function safeHref(rawUrl) {
+        try {
+          const parsed = new URL(String(rawUrl || "").trim());
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            return parsed.href;
+          }
+        } catch {}
+        return "#";
+      }
+
+      function updateNoteCounter() {
+        el.noteCount.textContent = el.noteInput.value.length + " / 600";
+      }
+
+      function resetFormMode() {
+        state.editingId = null;
+        state.domainManuallyEdited = false;
+        el.linkForm.reset();
+        el.categorySelect.value = "systems";
+        el.formHeading.textContent = "Add link";
+        el.submitLinkBtn.textContent = "Add link";
+        el.cancelEditBtn.hidden = true;
+        updateNoteCounter();
+      }
+
+      function enterEditMode(link) {
+        state.editingId = link.id;
+        state.confirmDeleteId = null;
+        el.urlInput.value = link.url || "";
+        el.titleInput.value = link.title || "";
+        el.authorInput.value = link.author || "";
+        el.domainInput.value = link.domain || "";
+        el.categorySelect.value = CATEGORIES.includes(link.category) ? link.category : "systems";
+        el.featuredInput.checked = Boolean(link.featured);
+        el.noteInput.value = link.note || "";
+        updateNoteCounter();
+
+        const derived = deriveDomain(link.url);
+        state.domainManuallyEdited = Boolean(link.domain && link.domain !== derived);
+
+        el.formHeading.textContent = "Edit link";
+        el.submitLinkBtn.textContent = "Save changes";
+        el.cancelEditBtn.hidden = false;
+        setStatus(el.formStatus, "");
+        renderLinks();
+
+        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.formSection.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+        el.titleInput.focus({ preventScroll: true });
+      }
+
+      function unlockWorkspace(token, links) {
+        state.token = token;
+        writeStoredToken(token);
+        state.links = Array.isArray(links) ? links : [];
+        el.tokenInput.value = "";
+        setStatus(el.authStatus, "");
+        el.authGate.hidden = true;
+        el.workspace.hidden = false;
+        el.signoutBtn.hidden = false;
+        resetFormMode();
+        renderLinks();
+      }
+
+      function lockSession(message = "", kind = "info") {
+        state.token = "";
+        state.links = [];
+        state.confirmDeleteId = null;
+        writeStoredToken("");
+        resetFormMode();
+        setStatus(el.formStatus, "");
+        setStatus(el.listStatus, "");
+        el.list.textContent = "";
+        el.workspace.hidden = true;
+        el.signoutBtn.hidden = true;
+        el.authGate.hidden = false;
+        el.tokenInput.value = "";
+        setStatus(el.authStatus, message, kind);
+        el.tokenInput.focus();
+      }
+
+      function visibleLinks() {
+        if (state.filter === "all") return state.links;
+        return state.links.filter((link) => link.category === state.filter);
+      }
+
+      function renderSummary() {
+        const total = state.links.length;
+        const featuredCount = state.links.filter((l) => l.featured).length;
+        const note = featuredCount > 5 ? " (top 5 on /)" : "";
+        el.linksSummary.textContent = total + " total · " + featuredCount + " featured" + note;
+
+        for (const btn of el.filterBar.querySelectorAll(".filter-btn")) {
+          const key = btn.dataset.filter;
+          btn.setAttribute("aria-pressed", key === state.filter ? "true" : "false");
+          const label = key === "all" ? "All" : key.charAt(0).toUpperCase() + key.slice(1);
+          const count = key === "all"
+            ? total
+            : state.links.filter((l) => l.category === key).length;
+          btn.textContent = label + " (" + count + ")";
+        }
+      }
+
+      function makeActionButton(text, action, className = "btn btn-ghost", extra = {}) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = className;
+        btn.dataset.action = action;
+        btn.textContent = text;
+        if (extra.ariaLabel) btn.setAttribute("aria-label", extra.ariaLabel);
+        if (extra.ariaPressed !== undefined) btn.setAttribute("aria-pressed", String(extra.ariaPressed));
+        if (extra.disabled) btn.disabled = true;
+        return btn;
+      }
+
+      function renderLinks() {
+        renderSummary();
+        const items = visibleLinks();
+        const frag = document.createDocumentFragment();
+
+        if (!items.length) {
+          const empty = document.createElement("li");
+          empty.className = "empty-state";
+          empty.textContent = state.links.length
+            ? "No links in " + state.filter + "."
+            : "No links yet. Add one above.";
+          frag.appendChild(empty);
+          el.list.replaceChildren(frag);
+          return;
+        }
+
+        items.forEach((link, idx) => {
+          const li = document.createElement("li");
+          li.className = link.id === state.editingId ? "admin-item is-editing" : "admin-item";
+          li.dataset.id = String(link.id);
+
+          const head = document.createElement("div");
+          head.className = "item-head";
+
+          const titleAnchor = document.createElement("a");
+          titleAnchor.className = "item-title-link";
+          titleAnchor.href = safeHref(link.url);
+          titleAnchor.target = "_blank";
+          titleAnchor.rel = "noopener";
+
+          const titleSpan = document.createElement("span");
+          titleSpan.textContent = link.title;
+          titleAnchor.appendChild(titleSpan);
+
+          if (link.author) {
+            const bySpan = document.createElement("span");
+            bySpan.className = "item-author";
+            bySpan.textContent = " — " + link.author;
+            titleAnchor.appendChild(bySpan);
+          }
+
+          const meta = document.createElement("div");
+          meta.className = "item-meta";
+
+          const domainSpan = document.createElement("span");
+          domainSpan.textContent = link.domain;
+          meta.appendChild(domainSpan);
+
+          const catSpan = document.createElement("span");
+          catSpan.className = "cat-pill";
+          catSpan.textContent = link.category;
+          meta.appendChild(catSpan);
+
+          head.append(titleAnchor, meta);
+
+          const noteP = document.createElement("p");
+          noteP.className = "item-note";
+          noteP.textContent = link.note;
+
+          const actions = document.createElement("div");
+          actions.className = "item-actions";
+
+          const featureBtn = makeActionButton(
+            link.featured ? "★ Featured" : "☆ Feature",
+            "feature",
+            "btn btn-ghost btn-feature",
+            { ariaPressed: Boolean(link.featured) }
+          );
+
+          const editBtn = makeActionButton("Edit", "edit", "btn btn-ghost");
+          const upBtn = makeActionButton("↑", "up", "btn btn-ghost btn-order", {
+            ariaLabel: "Move " + link.title + " up",
+            disabled: state.reordering || idx === 0,
+          });
+          const downBtn = makeActionButton("↓", "down", "btn btn-ghost btn-order", {
+            ariaLabel: "Move " + link.title + " down",
+            disabled: state.reordering || idx === items.length - 1,
+          });
+
+          const spacer = document.createElement("span");
+          spacer.className = "spacer";
+
+          actions.append(featureBtn, editBtn, upBtn, downBtn, spacer);
+
+          if (state.confirmDeleteId === link.id) {
+            const confirmBtn = makeActionButton("Confirm delete", "confirm-delete", "btn btn-danger");
+            const cancelDelBtn = makeActionButton("Cancel", "cancel-delete", "btn btn-ghost");
+            actions.append(confirmBtn, cancelDelBtn);
+          } else {
+            const delBtn = makeActionButton("Delete", "delete", "btn btn-ghost");
+            actions.append(delBtn);
+          }
+
+          li.append(head, noteP, actions);
+          frag.appendChild(li);
+        });
+
+        el.list.replaceChildren(frag);
+      }
+
+      async function verifyAndUnlock(candidateToken) {
+        const trimmed = String(candidateToken || "").trim();
+        if (!trimmed) {
+          setStatus(el.authStatus, "Enter a token.", "error");
+          el.tokenInput.focus();
+          return;
+        }
+
+        el.unlockBtn.disabled = true;
+        el.unlockBtn.textContent = "Checking…";
+        setStatus(el.authStatus, "");
+
+        try {
+          const data = await apiFetch("/_links", { method: "GET" }, trimmed);
+          unlockWorkspace(trimmed, data.links);
+        } catch (err) {
+          writeStoredToken("");
+          const msg = err.isAuth ? "Invalid token. Access remains locked." : err.message;
+          setStatus(el.authStatus, msg, "error");
+          el.tokenInput.focus();
+          el.tokenInput.select();
+        } finally {
+          el.unlockBtn.disabled = false;
+          el.unlockBtn.textContent = "Unlock";
+        }
+      }
+
+      el.authForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        verifyAndUnlock(el.tokenInput.value);
+      });
+
+      el.signoutBtn.addEventListener("click", () => {
+        lockSession("Signed out.", "info");
+      });
+
+      el.themeToggle.addEventListener("click", () => {
+        const current = document.documentElement.dataset.scheme
+          || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        const next = current === "dark" ? "light" : "dark";
+        document.documentElement.dataset.scheme = next;
+        document.documentElement.style.colorScheme = next;
+        try {
+          localStorage.setItem("scheme", next);
+        } catch {}
+      });
+
+      el.urlInput.addEventListener("input", () => {
+        if (!state.domainManuallyEdited) {
+          el.domainInput.value = deriveDomain(el.urlInput.value);
+        }
+      });
+
+      el.domainInput.addEventListener("input", () => {
+        const derived = deriveDomain(el.urlInput.value);
+        const val = el.domainInput.value.trim();
+        state.domainManuallyEdited = val.length > 0 && val !== derived;
+      });
+
+      el.noteInput.addEventListener("input", updateNoteCounter);
+      el.cancelEditBtn.addEventListener("click", () => {
+        resetFormMode();
+        setStatus(el.formStatus, "");
+        renderLinks();
+      });
+
+      el.autofillBtn.addEventListener("click", async () => {
+        const rawUrl = el.urlInput.value.trim();
+        if (!rawUrl) {
+          setStatus(el.formStatus, "Enter a URL to autofill.", "error");
+          el.urlInput.focus();
+          return;
+        }
+
+        el.autofillBtn.disabled = true;
+        el.autofillBtn.textContent = "Fetching…";
+        setStatus(el.formStatus, "");
+
+        try {
+          const data = await apiFetch("/_links/preview", {
+            method: "POST",
+            body: JSON.stringify({ url: rawUrl }),
+          });
+          if (data.url) el.urlInput.value = data.url;
+          if (data.title) el.titleInput.value = data.title;
+          if (data.author) el.authorInput.value = data.author;
+          if (!state.domainManuallyEdited && data.domain) {
+            el.domainInput.value = data.domain;
+          }
+          setStatus(el.formStatus, "Loaded preview from " + (data.domain || "URL") + ".", "ok");
+        } catch (err) {
+          if (!err.isAuth) setStatus(el.formStatus, err.message, "error");
+        } finally {
+          el.autofillBtn.disabled = false;
+          el.autofillBtn.textContent = "Autofill";
+        }
+      });
+
+      el.linkForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const payload = {
+          url: el.urlInput.value.trim(),
+          title: el.titleInput.value.trim(),
+          author: el.authorInput.value.trim(),
+          domain: el.domainInput.value.trim(),
+          category: el.categorySelect.value,
+          note: el.noteInput.value.trim(),
+          featured: el.featuredInput.checked,
+        };
+
+        if (!payload.url || !payload.title || !payload.note) {
+          setStatus(el.formStatus, "URL, title, and note are required.", "error");
+          return;
+        }
+
+        const isEdit = state.editingId !== null;
+        el.submitLinkBtn.disabled = true;
+        el.submitLinkBtn.textContent = isEdit ? "Saving…" : "Adding…";
+        setStatus(el.formStatus, "");
+
+        try {
+          if (isEdit) {
+            const targetId = state.editingId;
+            const res = await apiFetch("/_links/" + targetId, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            state.links = state.links.map((item) => (item.id === targetId ? res.link : item));
+            resetFormMode();
+            renderLinks();
+            setStatus(el.formStatus, "Saved “" + res.link.title + "”.", "ok");
+          } else {
+            const res = await apiFetch("/_links", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            state.links = [res.link, ...state.links].sort((a, b) => (a.position - b.position) || (b.id - a.id));
+            resetFormMode();
+            renderLinks();
+            setStatus(el.formStatus, "Added “" + res.link.title + "”.", "ok");
+          }
+        } catch (err) {
+          if (!err.isAuth) setStatus(el.formStatus, err.message, "error");
+        } finally {
+          el.submitLinkBtn.disabled = false;
+          el.submitLinkBtn.textContent = state.editingId !== null ? "Save changes" : "Add link";
+        }
+      });
+
+      el.filterBar.addEventListener("click", (e) => {
+        const btn = e.target.closest(".filter-btn");
+        if (!btn) return;
+        const next = btn.dataset.filter;
+        if (!next || next === state.filter) return;
+        state.filter = next;
+        state.confirmDeleteId = null;
+        renderLinks();
+      });
+
+      el.list.addEventListener("click", async (e) => {
+        const btn = e.target.closest("button[data-action]");
+        if (!btn) return;
+        const li = btn.closest(".admin-item");
+        if (!li) return;
+        const id = Number(li.dataset.id);
+        const link = state.links.find((item) => item.id === id);
+        if (!link) return;
+
+        const action = btn.dataset.action;
+
+        if (action === "edit") {
+          enterEditMode(link);
+          return;
+        }
+
+        if (action === "delete") {
+          state.confirmDeleteId = id;
+          renderLinks();
+          return;
+        }
+
+        if (action === "cancel-delete") {
+          state.confirmDeleteId = null;
+          renderLinks();
+          return;
+        }
+
+        if (action === "confirm-delete") {
+          btn.disabled = true;
+          try {
+            await apiFetch("/_links/" + id, { method: "DELETE" });
+            state.links = state.links.filter((item) => item.id !== id);
+            state.confirmDeleteId = null;
+            if (state.editingId === id) {
+              resetFormMode();
+            }
+            renderLinks();
+            setStatus(el.listStatus, "Deleted “" + link.title + "”.", "ok");
+          } catch (err) {
+            if (!err.isAuth) setStatus(el.listStatus, err.message, "error");
+            renderLinks();
+          }
+          return;
+        }
+
+        if (action === "feature") {
+          btn.disabled = true;
+          try {
+            const res = await apiFetch("/_links/" + id, {
+              method: "PATCH",
+              body: JSON.stringify({ featured: !link.featured }),
+            });
+            state.links = state.links.map((item) => (item.id === id ? res.link : item));
+            renderLinks();
+            setStatus(
+              el.listStatus,
+              res.link.featured ? "Featured “" + res.link.title + "” on /." : "Unfeatured “" + res.link.title + "”.",
+              "ok"
+            );
+          } catch (err) {
+            if (!err.isAuth) setStatus(el.listStatus, err.message, "error");
+            renderLinks();
+          }
+          return;
+        }
+
+        if (action === "up" || action === "down") {
+          if (state.reordering) return;
+          const items = visibleLinks();
+          const visIdx = items.findIndex((item) => item.id === id);
+          const swapVisIdx = action === "up" ? visIdx - 1 : visIdx + 1;
+          if (visIdx < 0 || swapVisIdx < 0 || swapVisIdx >= items.length) return;
+
+          const neighbor = items[swapVisIdx];
+          const idxA = state.links.findIndex((item) => item.id === link.id);
+          const idxB = state.links.findIndex((item) => item.id === neighbor.id);
+          if (idxA < 0 || idxB < 0) return;
+
+          const nextIds = state.links.map((item) => item.id);
+          [nextIds[idxA], nextIds[idxB]] = [nextIds[idxB], nextIds[idxA]];
+
+          state.reordering = true;
+          renderLinks();
+          try {
+            const res = await apiFetch("/_links/reorder", {
+              method: "POST",
+              body: JSON.stringify({ ids: nextIds }),
+            });
+            state.links = res.links;
+            setStatus(el.listStatus, "Moved “" + link.title + "” " + action + ".", "ok");
+          } catch (err) {
+            if (!err.isAuth) setStatus(el.listStatus, err.message, "error");
+          } finally {
+            state.reordering = false;
+            renderLinks();
+          }
+        }
+      });
+
+      const savedToken = readStoredToken();
+      if (savedToken) {
+        el.tokenInput.value = savedToken;
+        verifyAndUnlock(savedToken);
+      } else {
+        el.tokenInput.focus();
+      }
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+function handleAdminLinksRequest(request, url) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: {
+        ...ADMIN_RESPONSE_HEADERS,
+        allow: "GET, HEAD",
+      },
+    });
+  }
+
+  if (url.pathname === "/_admin" || url.pathname === "/_admin/" || url.pathname === "/_admin/links/") {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        ...ADMIN_RESPONSE_HEADERS,
+        location: `/_admin/links${url.search}`,
+      },
+    });
+  }
+
+  if (url.pathname === "/_admin/links") {
+    const headers = {
+      ...ADMIN_RESPONSE_HEADERS,
+      "content-type": "text/html; charset=utf-8",
+    };
+    if (request.method === "HEAD") {
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(renderAdminLinksHtml(), { status: 200, headers });
+  }
+
+  return new Response("Not Found", {
+    status: 404,
+    headers: ADMIN_RESPONSE_HEADERS,
+  });
+}
+
+/* ==========================================================================
    Worker Entrypoint
    ========================================================================== */
 
@@ -2509,7 +3987,12 @@ export default {
         return handleLinksApi(request, url, env, sites);
       }
 
-      // 4. Edge-rendered curated links on / and /links/ with static fallback
+      // 4. Mobile links admin UI
+      if (url.pathname === "/_admin" || url.pathname.startsWith("/_admin/")) {
+        return handleAdminLinksRequest(request, url);
+      }
+
+      // 5. Edge-rendered curated links on / and /links/ with static fallback
       const linkPageMode = LINK_PAGE_MODES[url.pathname];
       if (linkPageMode && (request.method === "GET" || request.method === "HEAD")) {
         return handleLinkPageRequest(request, url, env, linkPageMode);
