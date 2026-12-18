@@ -16,6 +16,10 @@ const LINK_LIMITS = {
 };
 const COORDINATOR_DO_NAME = "__digest__";
 const MAX_BEACON_BYTES = 4096;
+const MAX_LINKS_BODY_BYTES = 65536;
+const METADATA_FETCH_TIMEOUT_MS = 5000;
+const METADATA_MAX_BYTES = 65536;
+const METADATA_MAX_REDIRECTS = 5;
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_EVENTS = 60;
 const DAY_MS = 86_400_000;
@@ -1538,6 +1542,675 @@ export class SiteLinks extends DurableObject {
 }
 
 /* ==========================================================================
+   Private /_links API & SSRF-Safe URL Metadata Fetcher
+   ========================================================================== */
+
+const HTML_NAMED_ENTITIES = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  middot: "·",
+  bull: "•",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+};
+
+function linksJson(payload, status = 200, extraHeaders = {}) {
+  return Response.json(payload, {
+    status,
+    headers: {
+      "cache-control": "no-store",
+      ...extraHeaders,
+    },
+  });
+}
+
+function truncateLinkField(val, maxLen) {
+  return String(val || "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen)
+    .trim();
+}
+
+async function readJsonObject(request) {
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (contentLength > MAX_LINKS_BODY_BYTES) {
+    return { ok: false, status: 400, code: "BODY_TOO_LARGE", error: "Request body is too large" };
+  }
+
+  const raw = await request.text();
+  if (!raw || !raw.trim()) {
+    return { ok: false, status: 400, code: "INVALID_BODY", error: "Request body must be a JSON object" };
+  }
+  if (raw.length > MAX_LINKS_BODY_BYTES) {
+    return { ok: false, status: 400, code: "BODY_TOO_LARGE", error: "Request body is too large" };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, status: 400, code: "INVALID_JSON", error: "Invalid JSON body" };
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, status: 400, code: "INVALID_BODY", error: "Request body must be a JSON object" };
+  }
+
+  return { ok: true, data: parsed };
+}
+
+function isPrivateOrReservedIpv4(octets) {
+  const [a, b, c] = octets;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function parseIpv4Octets(host) {
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return null;
+  const parts = host.split(".").map(Number);
+  if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return parts;
+}
+
+function parseIpv6Hextets(rawHost) {
+  const inner = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  if (!inner || inner.includes("%")) return null;
+
+  const doubleColonParts = inner.split("::");
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (side) => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const out = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.includes(".")) {
+        if (i !== tokens.length - 1) return null;
+        const octets = parseIpv4Octets(tok);
+        if (!octets) return null;
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/i.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  if (doubleColonParts.length === 2) {
+    const left = parseSide(doubleColonParts[0]);
+    const right = parseSide(doubleColonParts[1]);
+    if (!left || !right) return null;
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    return [...left, ...new Array(missing).fill(0), ...right];
+  }
+
+  const all = parseSide(inner);
+  if (!all || all.length !== 8) return null;
+  return all;
+}
+
+function isPrivateOrReservedIpv6(h) {
+  if (h.every((x) => x === 0)) return true; // ::
+  if (h.slice(0, 7).every((x) => x === 0) && h[7] === 1) return true; // ::1
+  if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+  if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((h[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
+  if ((h[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // 100::/64 discard
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return true; // 2001:db8::/32 documentation
+
+  // ::ffff:0:0/96 IPv4-mapped and ::/96 IPv4-compatible
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && (h[5] === 0xffff || h[5] === 0)) {
+    return isPrivateOrReservedIpv4([h[6] >> 8, h[6] & 0xff, h[7] >> 8, h[7] & 0xff]);
+  }
+  // 64:ff9b::/96 or 64:ff9b:1::/48 NAT64
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] <= 1 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+    return isPrivateOrReservedIpv4([h[6] >> 8, h[6] & 0xff, h[7] >> 8, h[7] & 0xff]);
+  }
+  // 2002::/16 6to4
+  if (h[0] === 0x2002) {
+    return isPrivateOrReservedIpv4([h[1] >> 8, h[1] & 0xff, h[2] >> 8, h[2] & 0xff]);
+  }
+  return false;
+}
+
+function validatePublicFetchUrl(rawUrl) {
+  const urlRes = normalizeLinkUrl(rawUrl);
+  if (!urlRes.ok) {
+    return { ok: false, error: urlRes.error };
+  }
+
+  const parsed = new URL(urlRes.url);
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "URL credentials are not allowed" };
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) {
+    return { ok: false, error: "URL must include a hostname" };
+  }
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "local" ||
+    host.endsWith(".local") ||
+    host === "internal" ||
+    host.endsWith(".internal") ||
+    host === "arpa" ||
+    host.endsWith(".arpa")
+  ) {
+    return { ok: false, error: "Private or local hostnames are not allowed" };
+  }
+
+  if (host.startsWith("[") || host.includes(":")) {
+    const hextets = parseIpv6Hextets(host);
+    if (!hextets || isPrivateOrReservedIpv6(hextets)) {
+      return { ok: false, error: "Private or reserved IPv6 addresses are not allowed" };
+    }
+    return { ok: true, url: urlRes.url, domain: urlRes.domain };
+  }
+
+  const ipv4 = parseIpv4Octets(host);
+  if (ipv4) {
+    if (isPrivateOrReservedIpv4(ipv4)) {
+      return { ok: false, error: "Private or reserved IPv4 addresses are not allowed" };
+    }
+    return { ok: true, url: urlRes.url, domain: urlRes.domain };
+  }
+
+  if (!host.includes(".") || /^\d+$/.test(host)) {
+    return { ok: false, error: "URL must use a public hostname" };
+  }
+
+  return { ok: true, url: urlRes.url, domain: urlRes.domain };
+}
+
+function decodeHtmlEntities(str) {
+  return String(str || "").replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (match, entity) => {
+    if (entity[0] === "#") {
+      const isHex = entity[1] === "x" || entity[1] === "X";
+      const cp = parseInt(entity.slice(isHex ? 2 : 1), isHex ? 16 : 10);
+      if (Number.isInteger(cp) && cp >= 1 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
+        return String.fromCodePoint(cp);
+      }
+      return match;
+    }
+    const named = HTML_NAMED_ENTITIES[entity.toLowerCase()];
+    return named !== undefined ? named : match;
+  });
+}
+
+function parseTagAttributes(attrText) {
+  const attrs = {};
+  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let match;
+  while ((match = re.exec(attrText)) !== null) {
+    const key = match[1].toLowerCase();
+    const val = match[2] ?? match[3] ?? match[4] ?? "";
+    if (!(key in attrs)) attrs[key] = val;
+  }
+  return attrs;
+}
+
+function extractHtmlMetadata(html) {
+  const stripped = String(html || "").replace(/<!--[\s\S]*?-->/g, "");
+  let ogTitle = "";
+  let author = "";
+
+  const metaRe = /<meta\b((?:"[^"]*"|'[^']*'|[^>"'])*)\/?>/gi;
+  let metaMatch;
+  while ((metaMatch = metaRe.exec(stripped)) !== null) {
+    const attrs = parseTagAttributes(metaMatch[1]);
+    const prop = (attrs.property || "").trim().toLowerCase();
+    const name = (attrs.name || "").trim().toLowerCase();
+    const content = attrs.content || "";
+
+    if (!ogTitle && (prop === "og:title" || name === "og:title") && content) {
+      ogTitle = truncateLinkField(decodeHtmlEntities(content), LINK_LIMITS.title);
+    }
+    if (!author && name === "author" && content) {
+      author = truncateLinkField(decodeHtmlEntities(content), LINK_LIMITS.author);
+    }
+    if (ogTitle && author) break;
+  }
+
+  let fallbackTitle = "";
+  if (!ogTitle) {
+    const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(stripped);
+    if (titleMatch) {
+      fallbackTitle = truncateLinkField(decodeHtmlEntities(titleMatch[1]), LINK_LIMITS.title);
+    }
+  }
+
+  return {
+    title: ogTitle || fallbackTitle || "",
+    author,
+  };
+}
+
+async function readResponsePrefix(response, maxBytes = METADATA_MAX_BYTES) {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(merged);
+}
+
+async function fetchUrlMetadata(
+  rawUrl,
+  { fetchImpl = fetch, timeoutMs = METADATA_FETCH_TIMEOUT_MS, maxBytes = METADATA_MAX_BYTES } = {}
+) {
+  const initialCheck = validatePublicFetchUrl(rawUrl);
+  if (!initialCheck.ok) {
+    return {
+      ok: false,
+      unsafe: true,
+      url: "",
+      title: "",
+      author: "",
+      domain: "",
+      error: initialCheck.error,
+    };
+  }
+
+  const signal = AbortSignal.timeout(timeoutMs);
+  let currentUrl = initialCheck.url;
+  let currentDomain = initialCheck.domain;
+
+  try {
+    for (let hop = 0; hop <= METADATA_MAX_REDIRECTS; hop += 1) {
+      const response = await fetchImpl(currentUrl, {
+        method: "GET",
+        redirect: "manual",
+        signal,
+        headers: {
+          accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+          "user-agent": "seanhunter.dev-link-preview/1.0 (+https://seanhunter.dev)",
+        },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => {});
+        const location = response.headers.get("location");
+        if (!location) {
+          return {
+            ok: false,
+            url: currentUrl,
+            title: currentDomain,
+            author: "",
+            domain: currentDomain,
+            error: "Redirect response missing Location header",
+          };
+        }
+        let nextHref;
+        try {
+          nextHref = new URL(location, currentUrl).href;
+        } catch {
+          return {
+            ok: false,
+            unsafe: true,
+            unsafeRedirect: true,
+            url: currentUrl,
+            title: currentDomain,
+            author: "",
+            domain: currentDomain,
+            error: "Invalid redirect URL",
+          };
+        }
+        const redirectCheck = validatePublicFetchUrl(nextHref);
+        if (!redirectCheck.ok) {
+          return {
+            ok: false,
+            unsafe: true,
+            unsafeRedirect: true,
+            url: currentUrl,
+            title: currentDomain,
+            author: "",
+            domain: currentDomain,
+            error: redirectCheck.error,
+          };
+        }
+        currentUrl = redirectCheck.url;
+        currentDomain = redirectCheck.domain;
+        continue;
+      }
+
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        return {
+          ok: false,
+          url: currentUrl,
+          title: currentDomain,
+          author: "",
+          domain: currentDomain,
+          error: `Upstream returned HTTP ${response.status}`,
+        };
+      }
+
+      const contentType = (response.headers.get("content-type") || "").toLowerCase();
+      if (contentType && !contentType.includes("text/html") && !contentType.includes("application/xhtml+xml")) {
+        await response.body?.cancel().catch(() => {});
+        return {
+          ok: false,
+          url: currentUrl,
+          title: currentDomain,
+          author: "",
+          domain: currentDomain,
+          error: "Response is not HTML",
+        };
+      }
+
+      const html = await readResponsePrefix(response, maxBytes);
+      const { title, author } = extractHtmlMetadata(html);
+      return {
+        ok: true,
+        url: currentUrl,
+        title: title || currentDomain,
+        author,
+        domain: currentDomain,
+      };
+    }
+
+    return {
+      ok: false,
+      url: currentUrl,
+      title: currentDomain,
+      author: "",
+      domain: currentDomain,
+      error: "Too many redirects",
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      url: currentUrl,
+      title: currentDomain,
+      author: "",
+      domain: currentDomain,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function resolveLinksSite(url, sites) {
+  const override = normalizeHost(url.searchParams.get("site") || "");
+  if (override) {
+    return sites.includes(override) ? { ok: true, site: override } : { ok: false, error: "Unknown site" };
+  }
+  const reqHost = normalizeHost(url.hostname);
+  if (sites.includes(reqHost)) {
+    return { ok: true, site: reqHost };
+  }
+  return { ok: true, site: sites[0] };
+}
+
+async function handleLinksApi(request, url, env, sites) {
+  if (!env.LINKS_TOKEN) {
+    return linksJson({ error: "LINKS_TOKEN secret not configured", code: "LINKS_TOKEN_MISSING" }, 503);
+  }
+
+  const authorized = await verifyBearerToken(request, env.LINKS_TOKEN);
+  if (!authorized) {
+    return linksJson({ error: "Unauthorized", code: "UNAUTHORIZED" }, 401);
+  }
+
+  if (!env.SITE_LINKS) {
+    return linksJson({ error: "SITE_LINKS binding not configured", code: "SITE_LINKS_MISSING" }, 503);
+  }
+
+  const siteRes = resolveLinksSite(url, sites);
+  if (!siteRes.ok) {
+    return linksJson({ error: siteRes.error, code: "UNKNOWN_SITE", allowed_sites: sites }, 400);
+  }
+  const stub = env.SITE_LINKS.getByName(siteRes.site);
+
+  // Collection routes: GET /_links, POST /_links
+  if (url.pathname === "/_links") {
+    if (request.method === "GET") {
+      const filter = {};
+      const rawCategory = url.searchParams.get("category");
+      if (rawCategory !== null && rawCategory !== "") {
+        const cat = rawCategory.trim().toLowerCase();
+        if (!ALLOWED_LINK_CATEGORIES.has(cat)) {
+          return linksJson(
+            { error: "category must be one of: systems, design, essays, tools", code: "INVALID_CATEGORY" },
+            400
+          );
+        }
+        filter.category = cat;
+      }
+
+      const rawFeatured = url.searchParams.get("featured");
+      if (rawFeatured !== null && rawFeatured !== "") {
+        const featuredRes = parseFeaturedFlag(rawFeatured);
+        if (!featuredRes.ok) {
+          return linksJson({ error: featuredRes.error, code: "INVALID_FEATURED" }, 400);
+        }
+        filter.featured = featuredRes.value;
+      }
+
+      const rawLimit = url.searchParams.get("limit");
+      if (rawLimit !== null && rawLimit !== "") {
+        const limit = Number(rawLimit);
+        if (!Number.isInteger(limit) || limit <= 0) {
+          return linksJson({ error: "limit must be a positive integer", code: "INVALID_LIMIT" }, 400);
+        }
+        filter.limit = limit;
+      }
+
+      const links = await stub.listLinks(filter);
+      return linksJson({ links }, 200);
+    }
+
+    if (request.method === "POST") {
+      const bodyRes = await readJsonObject(request);
+      if (!bodyRes.ok) {
+        return linksJson({ error: bodyRes.error, code: bodyRes.code }, bodyRes.status);
+      }
+
+      const input = { ...bodyRes.data };
+      const urlRes = normalizeLinkUrl(input.url);
+      if (!urlRes.ok) {
+        return linksJson({ error: urlRes.error, code: "INVALID_URL" }, 400);
+      }
+
+      const titleOmitted = input.title === undefined || input.title === null;
+      if (titleOmitted) {
+        const category = typeof input.category === "string" ? input.category.trim().toLowerCase() : "";
+        if (!ALLOWED_LINK_CATEGORIES.has(category)) {
+          return linksJson(
+            { error: "category must be one of: systems, design, essays, tools", code: "INVALID_CATEGORY" },
+            400
+          );
+        }
+        const noteRes = cleanLinkField(input.note, "note", LINK_LIMITS.note, { required: true });
+        if (!noteRes.ok) {
+          return linksJson({ error: noteRes.error, code: "INVALID_NOTE" }, 400);
+        }
+
+        const meta = await fetchUrlMetadata(urlRes.url);
+        input.title = truncateLinkField(meta.title, LINK_LIMITS.title) || urlRes.domain;
+
+        const hasAuthor = typeof input.author === "string" && input.author.trim().length > 0;
+        if (!hasAuthor && meta.author) {
+          input.author = truncateLinkField(meta.author, LINK_LIMITS.author);
+        }
+        const hasDomain = typeof input.domain === "string" && input.domain.trim().length > 0;
+        if (!hasDomain && meta.domain) {
+          input.domain = truncateLinkField(meta.domain, LINK_LIMITS.domain);
+        }
+      }
+
+      const result = await stub.createLink(input);
+      if (!result.ok) {
+        return linksJson({ error: result.error, code: result.code }, result.status);
+      }
+      return linksJson({ link: result.link }, 201);
+    }
+
+    return linksJson({ error: "Method not allowed", code: "METHOD_NOT_ALLOWED" }, 405, { allow: "GET, POST" });
+  }
+
+  const subpath = url.pathname.slice("/_links/".length);
+  if (!subpath || subpath.includes("/")) {
+    return linksJson({ error: "Not found", code: "NOT_FOUND" }, 404);
+  }
+
+  // POST /_links/reorder
+  if (subpath === "reorder") {
+    if (request.method !== "POST") {
+      return linksJson({ error: "Method not allowed", code: "METHOD_NOT_ALLOWED" }, 405, { allow: "POST" });
+    }
+    const bodyRes = await readJsonObject(request);
+    if (!bodyRes.ok) {
+      return linksJson({ error: bodyRes.error, code: bodyRes.code }, bodyRes.status);
+    }
+    const result = await stub.reorderLinks(bodyRes.data.ids);
+    if (!result.ok) {
+      return linksJson({ error: result.error, code: result.code }, result.status);
+    }
+    return linksJson({ links: result.links }, 200);
+  }
+
+  // POST /_links/preview
+  if (subpath === "preview") {
+    if (request.method !== "POST") {
+      return linksJson({ error: "Method not allowed", code: "METHOD_NOT_ALLOWED" }, 405, { allow: "POST" });
+    }
+    const bodyRes = await readJsonObject(request);
+    if (!bodyRes.ok) {
+      return linksJson({ error: bodyRes.error, code: bodyRes.code }, bodyRes.status);
+    }
+    const urlCheck = validatePublicFetchUrl(bodyRes.data.url);
+    if (!urlCheck.ok) {
+      return linksJson({ error: urlCheck.error, code: "INVALID_URL" }, 400);
+    }
+    const meta = await fetchUrlMetadata(urlCheck.url);
+    if (meta.unsafeRedirect) {
+      return linksJson({ error: meta.error || "Redirect target is not allowed", code: "UNSAFE_URL" }, 400);
+    }
+    return linksJson(
+      {
+        url: meta.url || urlCheck.url,
+        title: meta.title || urlCheck.domain,
+        author: meta.author || "",
+        domain: meta.domain || urlCheck.domain,
+      },
+      200
+    );
+  }
+
+  // Item routes: GET/PUT/PATCH/DELETE /_links/:id
+  if (!["GET", "PUT", "PATCH", "DELETE"].includes(request.method)) {
+    return linksJson(
+      { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" },
+      405,
+      { allow: "GET, PUT, PATCH, DELETE" }
+    );
+  }
+
+  const id = parseLinkId(subpath);
+  if (!id) {
+    return linksJson({ error: "Link id must be a positive integer", code: "INVALID_ID" }, 400);
+  }
+
+  if (request.method === "GET") {
+    const link = await stub.getLink(id);
+    if (!link) {
+      return linksJson({ error: "Link not found", code: "NOT_FOUND" }, 404);
+    }
+    return linksJson({ link }, 200);
+  }
+
+  if (request.method === "DELETE") {
+    const result = await stub.deleteLink(id);
+    if (!result.ok) {
+      return linksJson({ error: result.error, code: result.code }, result.status);
+    }
+    return linksJson({ deleted: true, id: result.id }, 200);
+  }
+
+  const bodyRes = await readJsonObject(request);
+  if (!bodyRes.ok) {
+    return linksJson({ error: bodyRes.error, code: bodyRes.code }, bodyRes.status);
+  }
+
+  let patchPayload = bodyRes.data;
+  if (request.method === "PUT") {
+    const body = bodyRes.data;
+    patchPayload = {
+      url: body.url,
+      title: body.title,
+      author: Object.prototype.hasOwnProperty.call(body, "author") ? body.author : "",
+      domain: Object.prototype.hasOwnProperty.call(body, "domain") ? body.domain : "",
+      category: body.category,
+      note: body.note,
+      featured: Object.prototype.hasOwnProperty.call(body, "featured") ? body.featured : false,
+    };
+    if (Object.prototype.hasOwnProperty.call(body, "position")) {
+      patchPayload.position = body.position;
+    }
+  }
+
+  const result = await stub.updateLink(id, patchPayload);
+  if (!result.ok) {
+    return linksJson({ error: result.error, code: result.code }, result.status);
+  }
+  return linksJson({ link: result.link }, 200);
+}
+
+/* ==========================================================================
    Worker Entrypoint
    ========================================================================== */
 
@@ -1685,6 +2358,11 @@ export default {
         return new Response(null, { status: 405 });
       }
 
+      // 3. Authenticated private links CMS API
+      if (url.pathname === "/_links" || url.pathname.startsWith("/_links/")) {
+        return handleLinksApi(request, url, env, sites);
+      }
+
       if (!url.pathname.startsWith("/_") && env.ASSETS) {
         return env.ASSETS.fetch(request);
       }
@@ -1698,7 +2376,7 @@ export default {
           error: err instanceof Error ? err.message : String(err),
         })
       );
-      return Response.json({ error: "Internal server error" }, { status: 500 });
+      return Response.json({ error: "Internal server error" }, { status: 500, headers: { "cache-control": "no-store" } });
     }
   },
 };
