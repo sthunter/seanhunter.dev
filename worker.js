@@ -58,7 +58,7 @@ const INITIAL_LINKS = [
     author: "Rich Sutton",
     domain: "incompleteideas.net",
     category: "systems",
-    note: "Essential perspective when designing AI platforms that have to outlast the current generation of models.",
+    note: "A sharp reminder not to bake today’s model limitations into platforms meant to outlast them.",
     featured: true,
   },
   {
@@ -94,7 +94,7 @@ const INITIAL_LINKS = [
     author: "",
     domain: "4humanities.org",
     category: "essays",
-    note: "Technology alone is not enough—why the intersection of engineering and the humanities makes software sing.",
+    note: "Technology alone isn’t enough—why engineering needs human context to build software worth using.",
     featured: false,
   },
   {

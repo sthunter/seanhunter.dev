@@ -10,13 +10,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sean Hunter</title>
-  <meta name="description" content="Sean Hunter — building large-scale AI systems and platforms at the intersection of technical rigor and the humanities.">
+  <meta name="description" content="Sean Hunter — building AI systems and developer platforms shaped by systems engineering and the humanities.">
   <meta name="color-scheme" content="light dark">
   <link rel="canonical" href="https://seanhunter.dev/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Sean Hunter">
   <meta property="og:title" content="Sean Hunter">
-  <meta property="og:description" content="Building large-scale AI systems and platforms at the intersection of technical rigor and the humanities.">
+  <meta property="og:description" content="Building AI systems and developer platforms shaped by systems engineering and the humanities.">
   <meta property="og:url" content="https://seanhunter.dev/">
   <meta name="twitter:card" content="summary">
   <script type="application/ld+json">
@@ -28,7 +28,7 @@
         "@id": "https://seanhunter.dev/#website",
         "url": "https://seanhunter.dev/",
         "name": "Sean Hunter",
-        "description": "Building large-scale AI systems and platforms at the intersection of technical rigor and the humanities.",
+        "description": "Building AI systems and developer platforms shaped by systems engineering and the humanities.",
         "inLanguage": "en",
         "publisher": { "@id": "https://seanhunter.dev/#person" }
       },
@@ -37,7 +37,7 @@
         "@id": "https://seanhunter.dev/#person",
         "name": "Sean Hunter",
         "url": "https://seanhunter.dev/",
-        "description": "Building large-scale AI systems and platforms at the intersection of technical rigor and the humanities.",
+        "description": "Building AI systems and developer platforms shaped by systems engineering and the humanities.",
         "alumniOf": {
           "@type": "CollegeOrUniversity",
           "name": "San Francisco State University"
@@ -114,7 +114,7 @@
         </h1>
 
         <p class="intro-copy">
-          A humanities background and an engineer’s discipline. I build platforms and tooling to delight both humans and agents. Every detail across the stack tells a story.
+          A humanities background and an engineer’s discipline. I build fast, clear platforms and tools for humans and agents, engineered with respect for their users.
         </p>
 
         <p class="intro-copy">
@@ -142,8 +142,8 @@
             <article class="project-row">
               <div class="project-head">
                 <div class="project-name-wrap">
+                  <span class="live-dot" aria-hidden="true"></span>
                   <h3 class="project-name">Shogen</h3>
-                  <span class="project-status">In development</span>
                 </div>
                 <div class="project-actions">
                   <a href="https://shogen.sh/" target="_blank" rel="noopener">Website <span class="arrow" aria-hidden="true">↗</span></a>
@@ -152,7 +152,7 @@
               </div>
 
               <p class="project-desc">
-                Local-first CLI and TUI that turns AI agent orchestration into a deterministic process—running plans in isolated worktrees with scoped context, command-backed verification, and recorded decisions.
+                Execution memory and a dependency graph for AI coding agents. Tracks multi-wave plans, scoped context slices, command-backed verification, and structured handoffs across sessions and harnesses.
               </p>
 
               <div class="project-foot">
@@ -167,7 +167,7 @@
               <details class="note-drawer">
                 <summary>Note</summary>
                 <p class="note-body">
-                  Built in Rust over a single SQLite store in <code>~/.shogen/</code> with no network calls of its own and zero trace left in target repos. Dispatches headless or interactive sessions across Claude Code and OpenCode, keeps overlapping scopes apart, and pauses at operator checkpoints.
+                  Single Rust binary over a local SQLite store in <code>~/.shogen/store.db</code>, with no daemon, no network calls, read-only Git, and zero files written to target repos. Ships with a portable harness plugin (<code>sgn</code>) for Claude Code, Antigravity, Codex, and OpenCode, pairing typed <code>--json</code> output with operator-only approval gates and a provenance-tracked backlog.
                 </p>
               </details>
             </article>
@@ -239,7 +239,7 @@
             <a class="link-row" href="https://www.incompleteideas.net/IncIdeas/BitterLesson.html" target="_blank" rel="noopener">
               <span class="link-title">The Bitter Lesson <span class="link-by">— Rich Sutton</span></span>
               <span class="link-domain">incompleteideas.net ↗</span>
-              <span class="link-note">Essential perspective when designing AI platforms that have to outlast the current generation of models.</span>
+              <span class="link-note">A sharp reminder not to bake today’s model limitations into platforms meant to outlast them.</span>
             </a>
           </li>
 

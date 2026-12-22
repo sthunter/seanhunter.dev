@@ -10,13 +10,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Projects — Sean Hunter</title>
-  <meta name="description" content="Active AI systems, developer platforms, and open-source tools by Sean Hunter.">
+  <meta name="description" content="Independent projects, tools, and web work by Sean Hunter.">
   <meta name="color-scheme" content="light dark">
   <link rel="canonical" href="https://seanhunter.dev/projects/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Sean Hunter">
   <meta property="og:title" content="Projects — Sean Hunter">
-  <meta property="og:description" content="Active AI systems, developer platforms, and open-source tools by Sean Hunter.">
+  <meta property="og:description" content="Independent projects, tools, and web work by Sean Hunter.">
   <meta property="og:url" content="https://seanhunter.dev/projects/">
   <meta name="twitter:card" content="summary">
   <script type="application/ld+json">
@@ -25,7 +25,7 @@
     "@type": "CollectionPage",
     "url": "https://seanhunter.dev/projects/",
     "name": "Projects — Sean Hunter",
-    "description": "Active AI systems, developer platforms, and open-source tools by Sean Hunter.",
+    "description": "Independent projects, tools, and web work by Sean Hunter.",
     "isPartOf": { "@id": "https://seanhunter.dev/#website" },
     "author": { "@id": "https://seanhunter.dev/#person" }
   }
@@ -85,7 +85,7 @@
         <h1 class="hero-heading" id="projects-title">Projects</h1>
 
         <p class="intro-copy">
-          Active work across AI systems, developer platforms, and smaller experiments. Each project lives at its own website and repository.
+          Independent projects, tools, and web work.
         </p>
       </section>
 
@@ -114,8 +114,8 @@
             <article class="project-row">
               <div class="project-head">
                 <div class="project-name-wrap">
+                  <span class="live-dot" aria-hidden="true"></span>
                   <h2 class="project-name">Shogen</h2>
-                  <span class="project-status">In development</span>
                 </div>
                 <div class="project-actions">
                   <a href="https://shogen.sh/" target="_blank" rel="noopener">Website <span class="arrow" aria-hidden="true">↗</span></a>
@@ -124,7 +124,7 @@
               </div>
 
               <p class="project-desc">
-                Local-first CLI and TUI that turns AI agent orchestration into a deterministic process—running plans in isolated worktrees with scoped context, command-backed verification, and recorded decisions.
+                Execution memory and a dependency graph for AI coding agents. Tracks multi-wave plans, scoped context slices, command-backed verification, and structured handoffs across sessions and harnesses.
               </p>
 
               <div class="project-foot">
@@ -139,7 +139,7 @@
               <details class="note-drawer" open>
                 <summary>Note</summary>
                 <p class="note-body">
-                  Built in Rust over a single SQLite store in <code>~/.shogen/</code> with no network calls of its own and zero trace left in target repos. Dispatches headless or interactive sessions across Claude Code and OpenCode, keeps overlapping scopes apart, and pauses at operator checkpoints.
+                  Single Rust binary over a local SQLite store in <code>~/.shogen/store.db</code>, with no daemon, no network calls, read-only Git, and zero files written to target repos. Ships with a portable harness plugin (<code>sgn</code>) for Claude Code, Antigravity, Codex, and OpenCode, pairing typed <code>--json</code> output with operator-only approval gates and a provenance-tracked backlog.
                 </p>
               </details>
             </article>
