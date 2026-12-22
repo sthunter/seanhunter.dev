@@ -3,6 +3,11 @@
   "main": "worker.js",
   "compatibility_date": "2026-11-29",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "seanhunter.dev", "custom_domain": true }
+  ],
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
