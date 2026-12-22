@@ -213,7 +213,7 @@ function openPalette() {
 
 if (palette) {
   palette.addEventListener('click', (e) => {
-    if (e.target === palette) palette.close();
+    if (e.target === palette || e.target.closest('a[href^="mailto:"]')) palette.close();
   });
 
   paletteInput?.addEventListener('input', () => {
@@ -400,6 +400,10 @@ function initAnalytics() {
     if (!link) return;
     try {
       const url = new URL(link.href, location.href);
+      if (url.protocol === 'mailto:') {
+        track('click', `mailto:${url.pathname}`, 'Email');
+        return;
+      }
       if (url.origin === location.origin || !/^https?:$/.test(url.protocol)) return;
       const target = `${url.host}${url.pathname}`.replace(/\/$/, '');
       const projectName = link.closest('.project-row')?.querySelector('.project-name')?.textContent?.trim();
