@@ -178,24 +178,51 @@
               </details>
             </article>
           </li>
+
+          <li class="glide-item filter-item" data-cat="web tools">
+            <article class="project-row">
+              <div class="project-head">
+                <div class="project-name-wrap">
+                  <span class="live-dot" aria-hidden="true"></span>
+                  <h2 class="project-name">seanhunter.dev</h2>
+                </div>
+                <div class="project-actions">
+                  <a href="https://github.com/sthunter/seanhunter.dev" target="_blank" rel="noopener">GitHub <span class="arrow" aria-hidden="true">↗</span></a>
+                </div>
+              </div>
+
+              <p class="project-desc">
+                Personal site and lightweight edge backend on Cloudflare Workers, pairing plain HTML, CSS, and JavaScript with custom multi-site beacon analytics and a SQLite-backed links CMS.
+              </p>
+
+              <div class="project-foot">
+                <div class="meta-tags">
+                  <span>Web</span>
+                  <span>Cloudflare Workers</span>
+                  <span>SQLite</span>
+                  <span>2026</span>
+                </div>
+              </div>
+
+              <details class="note-drawer">
+                <summary>Note</summary>
+                <p class="note-body">
+                  Runs a single Worker with per-site SQLite Durable Objects for privacy-friendly analytics (serving both seanhunter.dev and shogen.sh with a combined daily email digest) and curated links injected at the edge via <code>HTMLRewriter</code>. Includes a bearer-protected mobile admin UI, URL metadata autofill, and an iOS Share Sheet Shortcut for saving links on the fly.
+                </p>
+              </details>
+            </article>
+          </li>
           <!-- @content:projects-all:end -->
         </ol>
       </section>
 
-      <section class="section" aria-labelledby="smaller-heading">
+      <section class="section" aria-labelledby="smaller-heading" hidden>
         <div class="section-bar">
           <h2 class="section-label" id="smaller-heading">Smaller work</h2>
         </div>
 
         <ol class="glide-list">
           <!-- @content:projects-smaller:start -->
-          <li class="glide-item">
-            <a class="link-row" href="https://github.com/sthunter" target="_blank" rel="noopener">
-              <span class="link-title">seanhunter.dev</span>
-              <span class="link-domain">github.com ↗</span>
-              <span class="link-note">Source for this site—plain HTML, CSS, and vanilla JavaScript.</span>
-            </a>
-          </li>
           <!-- @content:projects-smaller:end -->
         </ol>
       </section>
